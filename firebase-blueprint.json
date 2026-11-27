@@ -1,0 +1,265 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Project",
+      "description": "Portfolio graphic design and brand identity case study.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9-]+$" },
+        "client": { "type": "string", "maxLength": 120 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "year": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "shortDescription": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "overview": { "type": "string", "maxLength": 3000 },
+        "objectives": { "type": "string", "maxLength": 2500 },
+        "creativeDirection": { "type": "string", "maxLength": 2500 },
+        "designStrategy": { "type": "string", "maxLength": 2500 },
+        "logoNotes": { "type": "string", "maxLength": 1500 },
+        "typographyNotes": { "type": "string", "maxLength": 1500 },
+        "brandApplications": { "type": "string", "maxLength": 2000 },
+        "colorPalette": { "type": "array", "description": "Up to 8 hex/label swatches" },
+        "coverImageUrl": { "type": "string", "maxLength": 2000 },
+        "galleryItems": { "type": "array", "description": "Up to 16 ordered gallery objects {url, caption}" },
+        "performanceMetrics": { "type": "array", "description": "Up to 8 performance metric objects {label, score, unit}" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "featured": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "slug",
+        "categoryId",
+        "categoryName",
+        "year",
+        "shortDescription",
+        "status",
+        "featured",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Editable portfolio discipline category.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9-]+$" },
+        "description": { "type": "string", "maxLength": 300 },
+        "sortOrder": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "sortOrder", "updatedAt"]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "Design service offering displayed on the Services page.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "imageUrl": { "type": "string", "maxLength": 2000 },
+        "iconName": { "type": "string", "maxLength": 60 },
+        "sortOrder": { "type": "number" },
+        "visible": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "sortOrder", "visible", "updatedAt"]
+    },
+    "SiteContent": {
+      "title": "SiteContent",
+      "description": "Editable copy, About Me profile, Contact info, and Settings documents.",
+      "type": "object",
+      "properties": {
+        "docType": { "type": "string", "enum": ["home", "about", "contact", "settings"] },
+        "brandName": { "type": "string", "maxLength": 80 },
+        "studioName": { "type": "string", "maxLength": 80 },
+        "logoUrl": { "type": "string", "maxLength": 2000 },
+        "headline": { "type": "string", "maxLength": 240 },
+        "introduction": { "type": "string", "maxLength": 1200 },
+        "navSelectedDesc": { "type": "string", "maxLength": 160 },
+        "navServicesDesc": { "type": "string", "maxLength": 160 },
+        "navAboutDesc": { "type": "string", "maxLength": 160 },
+        "navContactDesc": { "type": "string", "maxLength": 160 },
+        "footerText": { "type": "string", "maxLength": 300 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "roleTitle": { "type": "string", "maxLength": 140 },
+        "profilePhotoUrl": { "type": "string", "maxLength": 2000 },
+        "aboutIntro": { "type": "string", "maxLength": 600 },
+        "biography": { "type": "string", "maxLength": 4000 },
+        "philosophy": { "type": "string", "maxLength": 2000 },
+        "experience": { "type": "array", "description": "Up to 12 experience entries" },
+        "skills": { "type": "array", "description": "Up to 24 skill strings" },
+        "tools": { "type": "array", "description": "Up to 24 tool strings" },
+        "location": { "type": "string", "maxLength": 120 },
+        "availability": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "whatsapp": { "type": "string", "maxLength": 120 },
+        "linkedin": { "type": "string", "maxLength": 300 },
+        "behance": { "type": "string", "maxLength": 300 },
+        "instagram": { "type": "string", "maxLength": 300 },
+        "otherLinks": { "type": "array", "description": "Up to 8 {label, url} entries" },
+        "seoTitle": { "type": "string", "maxLength": 120 },
+        "seoDescription": { "type": "string", "maxLength": 300 },
+        "seoKeywords": { "type": "string", "maxLength": 300 },
+        "ogImage": { "type": "string", "maxLength": 2000 },
+        "ogSiteName": { "type": "string", "maxLength": 120 },
+        "twitterCard": { "type": "string", "enum": ["summary_large_image", "summary"] },
+        "googleSiteVerification": { "type": "string", "maxLength": 128 },
+        "bingSiteVerification": { "type": "string", "maxLength": 128 },
+        "gaMeasurementId": { "type": "string", "maxLength": 32 },
+        "projectsSeoTitle": { "type": "string", "maxLength": 120 },
+        "projectsSeoDescription": { "type": "string", "maxLength": 300 },
+        "servicesSeoTitle": { "type": "string", "maxLength": 120 },
+        "servicesSeoDescription": { "type": "string", "maxLength": 300 },
+        "aboutSeoTitle": { "type": "string", "maxLength": 120 },
+        "aboutSeoDescription": { "type": "string", "maxLength": 300 },
+        "contactSeoTitle": { "type": "string", "maxLength": 120 },
+        "contactSeoDescription": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["docType", "updatedAt"]
+    },
+    "Testimonial": {
+      "title": "Testimonial",
+      "description": "Client quote displayed in the HomePage Testimonials carousel.",
+      "type": "object",
+      "properties": {
+        "quote": { "type": "string", "minLength": 10, "maxLength": 600 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorRole": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "company": { "type": "string", "maxLength": 120 },
+        "projectTitle": { "type": "string", "maxLength": 120 },
+        "sortOrder": { "type": "number" },
+        "visible": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["quote", "authorName", "authorRole", "sortOrder", "visible", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Uploaded media library item stored in Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sizeBytes": { "type": "number" },
+        "alt": { "type": "string", "maxLength": 300 },
+        "folder": { "type": "string", "maxLength": 80 },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "url", "mimeType", "sizeBytes", "uploadedBy", "createdAt"]
+    },
+    "Enquiry": {
+      "title": "Enquiry",
+      "description": "Client project enquiry submitted via public contact form.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "projectType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "budgetRange": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["new", "reviewed", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "projectType", "budgetRange", "description", "status", "createdAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user account metadata.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "viewer"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "createdAt", "updatedAt"]
+    },
+    "BackupAdmin": {
+      "title": "BackupAdmin",
+      "description": "Email-keyed backup administrator allowlisted by the primary Google Auth owner.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160, "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$" },
+        "label": { "type": "string", "maxLength": 80 },
+        "addedBy": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "addedBy", "createdAt", "updatedAt"]
+    },
+    "PrimaryOwnerConfig": {
+      "title": "PrimaryOwnerConfig",
+      "description": "Singleton governance document tracking whether the primary owner email is delisted, code hash, and recovery logs.",
+      "type": "object",
+      "properties": {
+        "primaryEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "delisted": { "type": "boolean" },
+        "codeHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "delistedAt": { "type": "string", "format": "date-time" },
+        "lastRecoveryTarget": { "type": "string", "minLength": 3, "maxLength": 160, "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$" },
+        "lastRecoveryAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["primaryEmail", "delisted", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Portfolio case studies. Public can read published projects only; admin can CRUD all."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Portfolio categories. Public read, admin write."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Design services. Public reads visible services only; admin CRUD all."
+    },
+    "/testimonials/{testimonialId}": {
+      "schema": { "$ref": "#/entities/Testimonial" },
+      "description": "Client testimonials. Public reads visible quotes only; admin CRUD all."
+    },
+    "/siteContent/{docId}": {
+      "schema": { "$ref": "#/entities/SiteContent" },
+      "description": "Site content singletons (home, about, contact, settings). Public read, admin write."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Private admin media library metadata pointing to Firebase Storage URLs."
+    },
+    "/enquiries/{enquiryId}": {
+      "schema": { "$ref": "#/entities/Enquiry" },
+      "description": "Client enquiries. Public create only with server timestamp and status=new; admin read/update/delete."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User profile metadata; PII isolated to owner or admin."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "UID-keyed allowlisted administrator accounts."
+    },
+    "/backupAdmins/{emailKey}": {
+      "schema": { "$ref": "#/entities/BackupAdmin" },
+      "description": "Backup Google Auth emails managed by the primary owner or authorized backup admin when primary is delisted."
+    },
+    "/accessConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PrimaryOwnerConfig" },
+      "description": "Primary owner delist status and code recovery audit log."
+    }
+  }
+}

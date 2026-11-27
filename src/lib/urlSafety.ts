@@ -1,0 +1,65 @@
+/**
+ * URL, protocol, and tracking-token sanitization helpers to prevent XSS
+ * (javascript:/data:/vbscript: URIs) and malformed configuration injection.
+ */
+
+const SAFE_RELATIVE_PATH_RE = /^\/(?!\/)/;
+
+export function sanitizeHref(
+  rawUrl?: string | null,
+  options: { allowMailto?: boolean; allowTel?: boolean } = {}
+): string {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return '';
+
+  // Reject control characters and whitespace-obfuscated protocols
+  // eslint-disable-next-line no-control-regex
+  const cleaned = trimmed.replace(/[\u0000-\u001F\u007F]/g, '');
+  if (!cleaned) return '';
+
+  if (SAFE_RELATIVE_PATH_RE.test(cleaned)) {
+    return cleaned;
+  }
+
+  try {
+    const parsed = new URL(cleaned, 'https://placeholder.invalid');
+    const protocol = parsed.protocol.toLowerCase();
+
+    if (protocol === 'https:' || protocol === 'http:') {
+      return cleaned;
+    }
+    if (options.allowMailto && protocol === 'mailto:') {
+      return cleaned;
+    }
+    if (options.allowTel && protocol === 'tel:') {
+      return cleaned;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export function sanitizeImageUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return '';
+
+  // eslint-disable-next-line no-control-regex
+  const cleaned = trimmed.replace(/[\u0000-\u001F\u007F]/g, '');
+  if (!cleaned) return '';
+
+  if (SAFE_RELATIVE_PATH_RE.test(cleaned)) {
+    return cleaned;
+  }
+
+  try {
+    const parsed = new URL(cleaned, 'https://placeholder.invalid');
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol === 'https:' || protocol === 'http:') {
+      return cleaned;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}

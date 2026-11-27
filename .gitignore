@@ -1,0 +1,11 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+*.local
+.env*
+!.env.example
+firebase-applet-config.json
+DRAFT_firestore.rules

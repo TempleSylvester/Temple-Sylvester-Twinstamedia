@@ -1,0 +1,1210 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  ADMIN_EMAIL,
+  auth,
+  db,
+  googleProvider,
+} from '../firebase';
+import { OperationType, handleFirestoreError } from '../lib/firestoreError';
+import { sanitizeHref, sanitizeImageUrl } from '../lib/urlSafety';
+import {
+  DEFAULT_ABOUT_CONTENT,
+  DEFAULT_ABOUT_PHOTO_URL,
+  DEFAULT_BRAND_LOGO_URL,
+  DEFAULT_CATEGORIES,
+  DEFAULT_CONTACT_CONTENT,
+  DEFAULT_HOME_CONTENT,
+  DEFAULT_OG_IMAGE_URL,
+  DEFAULT_PROJECTS,
+  DEFAULT_SERVICES,
+  DEFAULT_SETTINGS_CONTENT,
+  DEFAULT_TESTIMONIALS,
+} from '../lib/seedDefaults';
+import {
+  AboutContent,
+  BackupAdminItem,
+  CategoryItem,
+  ContactContent,
+  EnquiryItem,
+  HomeContent,
+  MediaAssetItem,
+  PrimaryOwnerConfig,
+  ProjectItem,
+  ServiceItem,
+  SettingsContent,
+  TestimonialItem,
+} from '../types/portfolio';
+
+const EMAIL_KEY_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
+const DEFAULT_OWNER_CODE_HASH =
+  '34f1a6ce1bbe867e1bb9b2f9574573354c4ef88ae6524aabbc5c9012a934b0c2';
+
+async function sha256Hex(value: string): Promise<string> {
+  const data = new TextEncoder().encode(value);
+  const digest = await window.crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function generateRecoverySecurityCode(): string {
+  const arr = new Uint32Array(1);
+  window.crypto.getRandomValues(arr);
+  return String(100000 + (arr[0] % 900000));
+}
+
+interface PortfolioContextValue {
+  // Auth
+  user: User | null;
+  authReady: boolean;
+  isAdmin: boolean;
+  isOwner: boolean;
+  primaryDelisted: boolean;
+  ownerConfig: PrimaryOwnerConfig | null;
+  authError: string | null;
+  signInAdmin: () => Promise<void>;
+  signOutAdmin: () => Promise<void>;
+  backupAdmins: BackupAdminItem[];
+  addBackupAdminEmail: (email: string, label?: string) => Promise<void>;
+  removeBackupAdminEmail: (email: string) => Promise<void>;
+  delistPrimaryOwner: (code: string) => Promise<void>;
+  relistPrimaryOwner: (code: string) => Promise<void>;
+  requestCodeRecovery: (targetEmail: string) => Promise<{ targetEmail: string; code: string }>;
+
+  // Public & Admin data
+  loading: boolean;
+  hasFirestoreContent: boolean;
+  projects: ProjectItem[];
+  publishedProjects: ProjectItem[];
+  featuredProjects: ProjectItem[];
+  categories: CategoryItem[];
+  services: ServiceItem[];
+  visibleServices: ServiceItem[];
+  testimonials: TestimonialItem[];
+  visibleTestimonials: TestimonialItem[];
+  homeContent: HomeContent;
+  aboutContent: AboutContent;
+  contactContent: ContactContent;
+  settingsContent: SettingsContent;
+  mediaAssets: MediaAssetItem[];
+  enquiries: EnquiryItem[];
+
+  // Actions
+  seedInitialContent: () => Promise<void>;
+  saveProject: (project: Omit<ProjectItem, 'createdAt' | 'updatedAt'>, isNew: boolean) => Promise<void>;
+  deleteProject: (id: string) => Promise<void>;
+  saveCategory: (category: Omit<CategoryItem, 'updatedAt'>) => Promise<void>;
+  deleteCategory: (id: string) => Promise<void>;
+  saveService: (service: Omit<ServiceItem, 'updatedAt'>) => Promise<void>;
+  deleteService: (id: string) => Promise<void>;
+  saveTestimonial: (testimonial: Omit<TestimonialItem, 'updatedAt'>) => Promise<void>;
+  deleteTestimonial: (id: string) => Promise<void>;
+  saveSiteContent: (
+    docId: 'home' | 'about' | 'contact' | 'settings',
+    data: HomeContent | AboutContent | ContactContent | SettingsContent
+  ) => Promise<void>;
+  saveMediaRecord: (asset: Omit<MediaAssetItem, 'createdAt'>) => Promise<void>;
+  deleteMediaRecord: (id: string) => Promise<void>;
+  submitEnquiry: (payload: {
+    name: string;
+    email: string;
+    projectType: string;
+    budgetRange: string;
+    description: string;
+  }) => Promise<void>;
+  updateEnquiryStatus: (id: string, status: 'new' | 'reviewed' | 'archived') => Promise<void>;
+  deleteEnquiry: (id: string) => Promise<void>;
+}
+
+const PortfolioContext = createContext<PortfolioContextValue | null>(null);
+
+export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
+  const [primaryDelisted, setPrimaryDelisted] = useState(false);
+  const [ownerConfig, setOwnerConfig] = useState<PrimaryOwnerConfig | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [firestoreProjects, setFirestoreProjects] = useState<ProjectItem[]>([]);
+  const [firestoreCategories, setFirestoreCategories] = useState<CategoryItem[]>([]);
+  const [firestoreServices, setFirestoreServices] = useState<ServiceItem[]>([]);
+  const [firestoreTestimonials, setFirestoreTestimonials] = useState<TestimonialItem[]>([]);
+  const [firestoreHome, setFirestoreHome] = useState<HomeContent | null>(null);
+  const [firestoreAbout, setFirestoreAbout] = useState<AboutContent | null>(null);
+  const [firestoreContact, setFirestoreContact] = useState<ContactContent | null>(null);
+  const [firestoreSettings, setFirestoreSettings] = useState<SettingsContent | null>(null);
+  const [mediaAssets, setMediaAssets] = useState<MediaAssetItem[]>([]);
+  const [enquiries, setEnquiries] = useState<EnquiryItem[]>([]);
+  const [backupAdmins, setBackupAdmins] = useState<BackupAdminItem[]>([]);
+  const [hasFirestoreContent, setHasFirestoreContent] = useState(false);
+
+  // Monitor auth state and verify admin / backup admin authorization
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthError(null);
+      if (!nextUser) {
+        setIsAdmin(false);
+        setIsOwner(false);
+        setPrimaryDelisted(false);
+        setOwnerConfig(null);
+        setAuthReady(true);
+        return;
+      }
+
+      if (!nextUser.emailVerified) {
+        setIsAdmin(false);
+        setIsOwner(false);
+        setAuthReady(true);
+        setAuthError('Your account email must be verified to access the administrator dashboard.');
+        return;
+      }
+
+      const normalizedEmail = nextUser.email?.trim().toLowerCase() ?? '';
+      const ownerEmailMatches = normalizedEmail === ADMIN_EMAIL.toLowerCase();
+
+      if (ownerEmailMatches) {
+        try {
+          const ownerConfigSnap = await getDoc(doc(db, 'accessConfig', 'primaryOwner')).catch(
+            () => null
+          );
+          const configData = ownerConfigSnap?.exists()
+            ? (ownerConfigSnap.data() as PrimaryOwnerConfig)
+            : null;
+          const delisted = configData?.delisted === true;
+          setOwnerConfig(configData);
+          setPrimaryDelisted(delisted);
+
+          if (!delisted) {
+            setIsOwner(true);
+            setIsAdmin(true);
+            setAuthReady(true);
+            return;
+          }
+        } catch {
+          setPrimaryDelisted(false);
+          setIsOwner(true);
+          setIsAdmin(true);
+          setAuthReady(true);
+          return;
+        }
+      }
+
+      setIsOwner(false);
+
+      try {
+        const [adminDoc, backupDoc] = await Promise.all([
+          getDoc(doc(db, 'admins', nextUser.uid)).catch(() => null),
+          normalizedEmail && EMAIL_KEY_REGEX.test(normalizedEmail)
+            ? getDoc(doc(db, 'backupAdmins', normalizedEmail)).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+
+        if (adminDoc?.exists() || backupDoc?.exists()) {
+          setIsAdmin(true);
+        } else {
+          setIsAdmin(false);
+          setAuthError(
+            ownerEmailMatches
+              ? `The primary owner email (${ADMIN_EMAIL}) is currently delisted from Studio CMS. Sign in with an authorized backup administrator Google account to manage access or re-list it.`
+              : 'This Google account is not authorized to access the administrator dashboard.'
+          );
+        }
+      } catch {
+        setIsAdmin(false);
+        setAuthError('This Google account is not authorized to access the administrator dashboard.');
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Subscribe to public portfolio data (or full admin view when authenticated as admin)
+  useEffect(() => {
+    if (!authReady) return;
+
+    const unsubscribers: (() => void)[] = [];
+
+    const projectsQuery = isAdmin
+      ? collection(db, 'projects')
+      : query(collection(db, 'projects'), where('status', '==', 'published'));
+
+    unsubscribers.push(
+      onSnapshot(
+        projectsQuery,
+        (snapshot) => {
+          const items = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ProjectItem, 'id'>),
+          }));
+          items.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+          setFirestoreProjects(items);
+          if (items.length > 0) setHasFirestoreContent(true);
+          setLoading(false);
+        },
+        (error) => {
+          setLoading(false);
+          handleFirestoreError(error, OperationType.LIST, 'projects');
+        }
+      )
+    );
+
+    unsubscribers.push(
+      onSnapshot(
+        collection(db, 'categories'),
+        (snapshot) => {
+          const items = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<CategoryItem, 'id'>),
+          }));
+          items.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+          setFirestoreCategories(items);
+          if (items.length > 0) setHasFirestoreContent(true);
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'categories');
+        }
+      )
+    );
+
+    const servicesQuery = isAdmin
+      ? collection(db, 'services')
+      : query(collection(db, 'services'), where('visible', '==', true));
+
+    unsubscribers.push(
+      onSnapshot(
+        servicesQuery,
+        (snapshot) => {
+          const items = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ServiceItem, 'id'>),
+          }));
+          items.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+          setFirestoreServices(items);
+          if (items.length > 0) setHasFirestoreContent(true);
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'services');
+        }
+      )
+    );
+
+    const testimonialsQuery = isAdmin
+      ? collection(db, 'testimonials')
+      : query(collection(db, 'testimonials'), where('visible', '==', true));
+
+    unsubscribers.push(
+      onSnapshot(
+        testimonialsQuery,
+        (snapshot) => {
+          const items = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<TestimonialItem, 'id'>),
+          }));
+          items.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+          setFirestoreTestimonials(items);
+          if (items.length > 0) setHasFirestoreContent(true);
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'testimonials');
+        }
+      )
+    );
+
+    unsubscribers.push(
+      onSnapshot(
+        collection(db, 'siteContent'),
+        (snapshot) => {
+          if (!snapshot.empty) {
+            setHasFirestoreContent(true);
+          }
+          snapshot.docs.forEach((d) => {
+            const data = d.data();
+            if (d.id === 'home') setFirestoreHome(data as HomeContent);
+            if (d.id === 'about') setFirestoreAbout(data as AboutContent);
+            if (d.id === 'contact') setFirestoreContact(data as ContactContent);
+            if (d.id === 'settings') setFirestoreSettings(data as SettingsContent);
+          });
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'siteContent');
+        }
+      )
+    );
+
+    if (isAdmin) {
+      unsubscribers.push(
+        onSnapshot(
+          collection(db, 'media'),
+          (snapshot) => {
+            const items = snapshot.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<MediaAssetItem, 'id'>),
+            }));
+            setMediaAssets(items);
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, 'media');
+          }
+        )
+      );
+
+      unsubscribers.push(
+        onSnapshot(
+          collection(db, 'enquiries'),
+          (snapshot) => {
+            const items = snapshot.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<EnquiryItem, 'id'>),
+            }));
+            setEnquiries(items);
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, 'enquiries');
+          }
+        )
+      );
+      unsubscribers.push(
+        onSnapshot(
+          doc(db, 'accessConfig', 'primaryOwner'),
+          (snap) => {
+            if (snap.exists()) {
+              const data = snap.data() as PrimaryOwnerConfig;
+              setOwnerConfig(data);
+              setPrimaryDelisted(data.delisted === true);
+            } else {
+              setOwnerConfig(null);
+              setPrimaryDelisted(false);
+            }
+          },
+          () => {
+            // Ignore read errors if governance doc isn't accessible to current role
+          }
+        )
+      );
+
+      if (isOwner || primaryDelisted) {
+        unsubscribers.push(
+          onSnapshot(
+            collection(db, 'backupAdmins'),
+            (snapshot) => {
+              const items = snapshot.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<BackupAdminItem, 'id'>),
+              }));
+              setBackupAdmins(items);
+            },
+            (error) => {
+              handleFirestoreError(error, OperationType.LIST, 'backupAdmins');
+            }
+          )
+        );
+      } else {
+        setBackupAdmins([]);
+      }
+    } else {
+      setMediaAssets([]);
+      setEnquiries([]);
+      setBackupAdmins([]);
+    }
+
+    return () => {
+      unsubscribers.forEach((u) => u());
+    };
+  }, [authReady, isAdmin, isOwner, primaryDelisted]);
+
+  const signInAdmin = useCallback(async () => {
+    setAuthError(null);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const signedEmail = result.user.email?.trim().toLowerCase() ?? '';
+      const isPrimaryEmail = signedEmail === ADMIN_EMAIL.toLowerCase();
+
+      const ownerConfigSnap = isPrimaryEmail
+        ? await getDoc(doc(db, 'accessConfig', 'primaryOwner')).catch(() => null)
+        : null;
+      const isDelisted = ownerConfigSnap?.exists() && ownerConfigSnap.data()?.delisted === true;
+
+      if (!isPrimaryEmail || isDelisted) {
+        const [adminDoc, backupDoc] = await Promise.all([
+          getDoc(doc(db, 'admins', result.user.uid)).catch(() => null),
+          signedEmail && EMAIL_KEY_REGEX.test(signedEmail)
+            ? getDoc(doc(db, 'backupAdmins', signedEmail)).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        if (!adminDoc?.exists() && !backupDoc?.exists()) {
+          setAuthError(
+            isDelisted
+              ? 'Primary access for this portal is currently delisted. Please sign in with an authorized backup account.'
+              : 'This Google account is not authorized to access Studio Admin.'
+          );
+        }
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to sign in.');
+    }
+  }, []);
+
+  const signOutAdmin = useCallback(async () => {
+    setAuthError(null);
+    await firebaseSignOut(auth);
+  }, []);
+
+  const addBackupAdminEmail = useCallback(
+    async (rawEmail: string, label?: string) => {
+      const canManage = isOwner || (primaryDelisted && isAdmin);
+      if (!canManage || !user?.email) {
+        throw new Error('Only the active owner or an authorized backup admin (while primary is delisted) can add backup sign-in accounts.');
+      }
+      const normalized = rawEmail.trim().toLowerCase();
+      if (!EMAIL_KEY_REGEX.test(normalized)) {
+        throw new Error('Please enter a valid email address.');
+      }
+      if (normalized === ADMIN_EMAIL.toLowerCase()) {
+        throw new Error('The primary owner email is managed through the Primary Owner Status card below.');
+      }
+      const path = `backupAdmins/${normalized}`;
+      try {
+        await setDoc(doc(db, 'backupAdmins', normalized), {
+          email: normalized,
+          label: (label ?? '').trim().slice(0, 80),
+          addedBy: user.email.trim().toLowerCase().slice(0, 160),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    [isOwner, primaryDelisted, isAdmin, user?.email]
+  );
+
+  const removeBackupAdminEmail = useCallback(
+    async (emailKey: string) => {
+      const canManage = isOwner || (primaryDelisted && isAdmin);
+      if (!canManage) return;
+      if (primaryDelisted && backupAdmins.length <= 1) {
+        throw new Error('Cannot revoke the last remaining backup email while the primary owner email is delisted.');
+      }
+      const normalized = emailKey.trim().toLowerCase();
+      try {
+        await deleteDoc(doc(db, 'backupAdmins', normalized));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `backupAdmins/${normalized}`);
+      }
+    },
+    [isOwner, primaryDelisted, isAdmin, backupAdmins.length]
+  );
+
+  const delistPrimaryOwner = useCallback(
+    async (code: string) => {
+      if (!isOwner || !user?.email) {
+        throw new Error('Only the active primary owner can delist this email.');
+      }
+      if (backupAdmins.length === 0) {
+        throw new Error('Add at least one authorized backup email first so Studio CMS remains accessible.');
+      }
+      const ref = doc(db, 'accessConfig', 'primaryOwner');
+      try {
+        const snap = await getDoc(ref);
+        const existingHash = snap.exists()
+          ? (snap.data() as PrimaryOwnerConfig).codeHash || DEFAULT_OWNER_CODE_HASH
+          : DEFAULT_OWNER_CODE_HASH;
+        const providedHash = await sha256Hex(code.trim());
+        if (providedHash !== existingHash) {
+          throw new Error('Invalid security code. Enter the correct owner security code to delist.');
+        }
+
+        const actor = user.email.trim().toLowerCase().slice(0, 160);
+        if (snap.exists()) {
+          await updateDoc(ref, {
+            delisted: true,
+            codeHash: existingHash,
+            updatedBy: actor,
+            delistedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            primaryEmail: ADMIN_EMAIL.toLowerCase(),
+            delisted: true,
+            codeHash: existingHash,
+            updatedBy: actor,
+            delistedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        setPrimaryDelisted(true);
+        setIsOwner(false);
+        setIsAdmin(false);
+        setAuthError(
+          `Primary owner email (${ADMIN_EMAIL}) has been delisted. Sign in with one of your authorized backup emails to continue managing Studio CMS or to re-list the primary email.`
+        );
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith('Invalid security code')) {
+          throw error;
+        }
+        handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner');
+      }
+    },
+    [isOwner, user?.email, backupAdmins.length]
+  );
+
+  const relistPrimaryOwner = useCallback(
+    async (code: string) => {
+      if (!isAdmin || !user?.email) {
+        throw new Error('You must be signed in as an authorized administrator.');
+      }
+      const ref = doc(db, 'accessConfig', 'primaryOwner');
+      try {
+        const snap = await getDoc(ref);
+        const existingHash = snap.exists()
+          ? (snap.data() as PrimaryOwnerConfig).codeHash || DEFAULT_OWNER_CODE_HASH
+          : DEFAULT_OWNER_CODE_HASH;
+        const providedHash = await sha256Hex(code.trim());
+        if (providedHash !== existingHash) {
+          throw new Error('Invalid security code. Enter the correct owner security code to re-list.');
+        }
+
+        const actor = user.email.trim().toLowerCase().slice(0, 160);
+        if (snap.exists()) {
+          await updateDoc(ref, {
+            delisted: false,
+            updatedBy: actor,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            primaryEmail: ADMIN_EMAIL.toLowerCase(),
+            delisted: false,
+            codeHash: existingHash,
+            updatedBy: actor,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        setPrimaryDelisted(false);
+        if (actor === ADMIN_EMAIL.toLowerCase()) {
+          setIsOwner(true);
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith('Invalid security code')) {
+          throw error;
+        }
+        handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner');
+      }
+    },
+    [isAdmin, user?.email]
+  );
+
+  const requestCodeRecovery = useCallback(
+    async (targetEmail: string) => {
+      const canManage = isOwner || (primaryDelisted && isAdmin);
+      if (!canManage || !user?.email) {
+        throw new Error('Only an authorized owner or backup administrator can recover the security code.');
+      }
+      const normalizedTarget = targetEmail.trim().toLowerCase();
+      const allowedTargets = [
+        ADMIN_EMAIL.toLowerCase(),
+        ...backupAdmins.map((b) => b.email.trim().toLowerCase()),
+      ];
+      if (!EMAIL_KEY_REGEX.test(normalizedTarget) || !allowedTargets.includes(normalizedTarget)) {
+        throw new Error('Please choose the primary email or an authorized backup email.');
+      }
+
+      const freshRecoveryCode = generateRecoverySecurityCode();
+      const freshCodeHash = await sha256Hex(freshRecoveryCode);
+
+      const ref = doc(db, 'accessConfig', 'primaryOwner');
+      const actor = user.email.trim().toLowerCase().slice(0, 160);
+      try {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          await updateDoc(ref, {
+            codeHash: freshCodeHash,
+            lastRecoveryTarget: normalizedTarget,
+            lastRecoveryAt: serverTimestamp(),
+            updatedBy: actor,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            primaryEmail: ADMIN_EMAIL.toLowerCase(),
+            delisted: primaryDelisted,
+            codeHash: freshCodeHash,
+            lastRecoveryTarget: normalizedTarget,
+            lastRecoveryAt: serverTimestamp(),
+            updatedBy: actor,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner');
+      }
+
+      return { targetEmail: normalizedTarget, code: freshRecoveryCode };
+    },
+    [isOwner, primaryDelisted, isAdmin, user?.email, backupAdmins]
+  );
+
+  const seedInitialContent = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const batch = writeBatch(db);
+      const existingProjects = await getDocs(collection(db, 'projects'));
+      if (existingProjects.empty) {
+        DEFAULT_PROJECTS.forEach((proj) => {
+          const ref = doc(db, 'projects', proj.id);
+          const { id: _id, ...rest } = proj;
+          batch.set(ref, {
+            ...rest,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+
+      const existingCats = await getDocs(collection(db, 'categories'));
+      if (existingCats.empty) {
+        DEFAULT_CATEGORIES.forEach((cat) => {
+          const ref = doc(db, 'categories', cat.id);
+          const { id: _id, ...rest } = cat;
+          batch.set(ref, {
+            ...rest,
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+
+      const existingServices = await getDocs(collection(db, 'services'));
+      if (existingServices.empty) {
+        DEFAULT_SERVICES.forEach((srv) => {
+          const ref = doc(db, 'services', srv.id);
+          const { id: _id, ...rest } = srv;
+          batch.set(ref, {
+            ...rest,
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+
+      const existingTestimonials = await getDocs(collection(db, 'testimonials'));
+      if (existingTestimonials.empty) {
+        DEFAULT_TESTIMONIALS.forEach((item) => {
+          const ref = doc(db, 'testimonials', item.id);
+          const { id: _id, ...rest } = item;
+          batch.set(ref, {
+            ...rest,
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+
+      const existingSite = await getDocs(collection(db, 'siteContent'));
+      const existingIds = new Set(existingSite.docs.map((d) => d.id));
+      if (!existingIds.has('home')) {
+        batch.set(doc(db, 'siteContent', 'home'), {
+          ...DEFAULT_HOME_CONTENT,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (!existingIds.has('about')) {
+        batch.set(doc(db, 'siteContent', 'about'), {
+          ...DEFAULT_ABOUT_CONTENT,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (!existingIds.has('contact')) {
+        batch.set(doc(db, 'siteContent', 'contact'), {
+          ...DEFAULT_CONTACT_CONTENT,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (!existingIds.has('settings')) {
+        batch.set(doc(db, 'siteContent', 'settings'), {
+          ...DEFAULT_SETTINGS_CONTENT,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      setHasFirestoreContent(true);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'seedInitialContent');
+    }
+  }, [isAdmin]);
+
+  const saveProject = useCallback(
+    async (project: Omit<ProjectItem, 'createdAt' | 'updatedAt'>, isNew: boolean) => {
+      const path = `projects/${project.id}`;
+      try {
+        const { id, ...fields } = project;
+        const sanitized = {
+          title: fields.title.trim().slice(0, 160),
+          slug: fields.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 160),
+          client: (fields.client ?? '').trim().slice(0, 120),
+          categoryId: fields.categoryId.trim().slice(0, 128),
+          categoryName: fields.categoryName.trim().slice(0, 120),
+          year: fields.year.trim().slice(0, 20),
+          shortDescription: fields.shortDescription.trim().slice(0, 400),
+          overview: (fields.overview ?? '').trim().slice(0, 3000),
+          objectives: (fields.objectives ?? '').trim().slice(0, 2500),
+          creativeDirection: (fields.creativeDirection ?? '').trim().slice(0, 2500),
+          designStrategy: (fields.designStrategy ?? '').trim().slice(0, 2500),
+          logoNotes: (fields.logoNotes ?? '').trim().slice(0, 1500),
+          typographyNotes: (fields.typographyNotes ?? '').trim().slice(0, 1500),
+          brandApplications: (fields.brandApplications ?? '').trim().slice(0, 2000),
+          colorPalette: (fields.colorPalette ?? []).slice(0, 8).map((c) => c.trim().slice(0, 60)),
+          coverImageUrl: sanitizeImageUrl(fields.coverImageUrl).slice(0, 2000),
+          galleryItems: (fields.galleryItems ?? [])
+            .map((item) => ({
+              url: sanitizeImageUrl(item.url).slice(0, 2000),
+              caption: (item.caption ?? '').trim().slice(0, 300),
+            }))
+            .filter((item) => Boolean(item.url))
+            .slice(0, 16),
+          performanceMetrics: (fields.performanceMetrics ?? [])
+            .filter((m) => m.label.trim().length > 0)
+            .slice(0, 8)
+            .map((m) => ({
+              label: m.label.trim().slice(0, 40),
+              score: Math.max(0, Math.min(100, Number(m.score) || 0)),
+              unit: (m.unit ?? '%').trim().slice(0, 16),
+            })),
+          status: fields.status,
+          featured: Boolean(fields.featured),
+          sortOrder: Number(fields.sortOrder) || 0,
+        };
+
+        const ref = doc(db, 'projects', id);
+        if (isNew) {
+          await setDoc(ref, {
+            ...sanitized,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(ref, {
+            ...sanitized,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+      }
+    },
+    []
+  );
+
+  const deleteProject = useCallback(async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'projects', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `projects/${id}`);
+    }
+  }, []);
+
+  const saveCategory = useCallback(async (category: Omit<CategoryItem, 'updatedAt'>) => {
+    const path = `categories/${category.id}`;
+    try {
+      const ref = doc(db, 'categories', category.id);
+      await setDoc(
+        ref,
+        {
+          name: category.name.trim().slice(0, 80),
+          slug: category.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 80),
+          description: (category.description ?? '').trim().slice(0, 300),
+          sortOrder: Number(category.sortOrder) || 0,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }, []);
+
+  const deleteCategory = useCallback(async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'categories', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `categories/${id}`);
+    }
+  }, []);
+
+  const saveService = useCallback(async (service: Omit<ServiceItem, 'updatedAt'>) => {
+    const path = `services/${service.id}`;
+    try {
+      const ref = doc(db, 'services', service.id);
+      await setDoc(
+        ref,
+        {
+          title: service.title.trim().slice(0, 120),
+          description: service.description.trim().slice(0, 1200),
+          imageUrl: sanitizeImageUrl(service.imageUrl).slice(0, 2000),
+          iconName: (service.iconName ?? 'Layers').trim().slice(0, 60),
+          sortOrder: Number(service.sortOrder) || 0,
+          visible: Boolean(service.visible),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }, []);
+
+  const deleteService = useCallback(async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'services', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `services/${id}`);
+    }
+  }, []);
+
+  const saveTestimonial = useCallback(async (testimonial: Omit<TestimonialItem, 'updatedAt'>) => {
+    const path = `testimonials/${testimonial.id}`;
+    try {
+      const ref = doc(db, 'testimonials', testimonial.id);
+      await setDoc(
+        ref,
+        {
+          quote: testimonial.quote.trim().slice(0, 600),
+          authorName: testimonial.authorName.trim().slice(0, 100),
+          authorRole: testimonial.authorRole.trim().slice(0, 120),
+          company: (testimonial.company ?? '').trim().slice(0, 120),
+          projectTitle: (testimonial.projectTitle ?? '').trim().slice(0, 120),
+          sortOrder: Number(testimonial.sortOrder) || 0,
+          visible: Boolean(testimonial.visible),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }, []);
+
+  const deleteTestimonial = useCallback(async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'testimonials', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `testimonials/${id}`);
+    }
+  }, []);
+
+  const saveSiteContent = useCallback(
+    async (
+      docId: 'home' | 'about' | 'contact' | 'settings',
+      data: HomeContent | AboutContent | ContactContent | SettingsContent
+    ) => {
+      const path = `siteContent/${docId}`;
+      try {
+        const ref = doc(db, 'siteContent', docId);
+        const cleanData = Object.fromEntries(
+          Object.entries(data).filter(([, v]) => v !== undefined)
+        ) as Record<string, unknown>;
+
+        if (docId === 'home' && typeof cleanData.logoUrl === 'string') {
+          cleanData.logoUrl = sanitizeImageUrl(cleanData.logoUrl).slice(0, 2000);
+        }
+        if (docId === 'about' && typeof cleanData.profilePhotoUrl === 'string') {
+          cleanData.profilePhotoUrl = sanitizeImageUrl(cleanData.profilePhotoUrl).slice(0, 2000);
+        }
+        if (docId === 'contact') {
+          if (typeof cleanData.linkedin === 'string') {
+            cleanData.linkedin = sanitizeHref(cleanData.linkedin).slice(0, 300);
+          }
+          if (typeof cleanData.behance === 'string') {
+            cleanData.behance = sanitizeHref(cleanData.behance).slice(0, 300);
+          }
+          if (typeof cleanData.instagram === 'string') {
+            cleanData.instagram = sanitizeHref(cleanData.instagram).slice(0, 300);
+          }
+          if (Array.isArray(cleanData.otherLinks)) {
+            cleanData.otherLinks = cleanData.otherLinks
+              .map((l: { label?: string; url?: string }) => ({
+                label: (l.label ?? '').trim().slice(0, 60),
+                url: sanitizeHref(l.url).slice(0, 300),
+              }))
+              .filter((l: { label: string; url: string }) => Boolean(l.label && l.url))
+              .slice(0, 8);
+          }
+        }
+        if (docId === 'settings') {
+          if (typeof cleanData.logoUrl === 'string') {
+            cleanData.logoUrl = sanitizeImageUrl(cleanData.logoUrl).slice(0, 2000);
+          }
+          if (typeof cleanData.ogImage === 'string') {
+            cleanData.ogImage = sanitizeImageUrl(cleanData.ogImage).slice(0, 2000);
+          }
+          delete cleanData.googleSiteVerification;
+          delete cleanData.bingSiteVerification;
+          delete cleanData.gaMeasurementId;
+        }
+
+        await setDoc(ref, {
+          ...cleanData,
+          docType: docId,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    []
+  );
+
+  const saveMediaRecord = useCallback(async (asset: Omit<MediaAssetItem, 'createdAt'>) => {
+    const path = `media/${asset.id}`;
+    try {
+      const { id, ...rest } = asset;
+      await setDoc(doc(db, 'media', id), {
+        name: rest.name.trim().slice(0, 180),
+        url: sanitizeImageUrl(rest.url).slice(0, 2000),
+        storagePath: (rest.storagePath ?? '').trim().slice(0, 500),
+        mimeType: rest.mimeType.trim().slice(0, 100),
+        sizeBytes: Number(rest.sizeBytes) || 0,
+        alt: (rest.alt ?? '').trim().slice(0, 300),
+        folder: (rest.folder ?? 'General').trim().slice(0, 80),
+        uploadedBy: rest.uploadedBy,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }, []);
+
+  const deleteMediaRecord = useCallback(async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'media', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `media/${id}`);
+    }
+  }, []);
+
+  const submitEnquiry = useCallback(
+    async (payload: {
+      name: string;
+      email: string;
+      projectType: string;
+      budgetRange: string;
+      description: string;
+    }) => {
+      const id = `enq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const path = `enquiries/${id}`;
+      try {
+        await setDoc(doc(db, 'enquiries', id), {
+          name: payload.name.trim().slice(0, 120),
+          email: payload.email.trim().slice(0, 160),
+          projectType: payload.projectType.trim().slice(0, 120),
+          budgetRange: payload.budgetRange.trim().slice(0, 120),
+          description: payload.description.trim().slice(0, 3000),
+          status: 'new',
+          createdAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    []
+  );
+
+  const updateEnquiryStatus = useCallback(
+    async (id: string, status: 'new' | 'reviewed' | 'archived') => {
+      try {
+        await updateDoc(doc(db, 'enquiries', id), { status });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `enquiries/${id}`);
+      }
+    },
+    []
+  );
+
+  const deleteEnquiry = useCallback(async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'enquiries', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `enquiries/${id}`);
+    }
+  }, []);
+
+  // Merge Firestore live records with initial showcase defaults if Firestore hasn't been seeded yet
+  const projects = useMemo(
+    () => (hasFirestoreContent || isAdmin ? firestoreProjects : DEFAULT_PROJECTS),
+    [hasFirestoreContent, isAdmin, firestoreProjects]
+  );
+
+  const publishedProjects = useMemo(
+    () => projects.filter((p) => p.status === 'published'),
+    [projects]
+  );
+
+  const featuredProjects = useMemo(
+    () => publishedProjects.filter((p) => p.featured),
+    [publishedProjects]
+  );
+
+  const categories = useMemo(
+    () => (firestoreCategories.length > 0 || hasFirestoreContent ? firestoreCategories : DEFAULT_CATEGORIES),
+    [firestoreCategories, hasFirestoreContent]
+  );
+
+  const services = useMemo(
+    () => (firestoreServices.length > 0 || hasFirestoreContent ? firestoreServices : DEFAULT_SERVICES),
+    [firestoreServices, hasFirestoreContent]
+  );
+
+  const visibleServices = useMemo(
+    () => services.filter((s) => s.visible),
+    [services]
+  );
+
+  const testimonials = useMemo(
+    () =>
+      firestoreTestimonials.length > 0 || (hasFirestoreContent && isAdmin)
+        ? firestoreTestimonials
+        : DEFAULT_TESTIMONIALS,
+    [firestoreTestimonials, hasFirestoreContent, isAdmin]
+  );
+
+  const visibleTestimonials = useMemo(
+    () => testimonials.filter((t) => t.visible),
+    [testimonials]
+  );
+
+  const homeContent = useMemo<HomeContent>(() => {
+    if (!firestoreHome) return DEFAULT_HOME_CONTENT;
+    return {
+      ...firestoreHome,
+      brandName:
+        !firestoreHome.brandName || firestoreHome.brandName === 'Kaelen Voss'
+          ? 'Temple Sylvester'
+          : firestoreHome.brandName,
+      studioName: firestoreHome.studioName || DEFAULT_HOME_CONTENT.studioName,
+      logoUrl: firestoreHome.logoUrl || DEFAULT_BRAND_LOGO_URL,
+    };
+  }, [firestoreHome]);
+
+  const aboutContent = useMemo<AboutContent>(() => {
+    if (!firestoreAbout) return DEFAULT_ABOUT_CONTENT;
+    const savedPhoto = firestoreAbout.profilePhotoUrl?.trim() ?? '';
+    const resolvedPhoto =
+      !savedPhoto || savedPhoto.includes('designer_studio_portrait')
+        ? DEFAULT_ABOUT_PHOTO_URL
+        : savedPhoto;
+
+    return {
+      ...firestoreAbout,
+      fullName:
+        !firestoreAbout.fullName || firestoreAbout.fullName === 'Kaelen Voss'
+          ? 'Temple Sylvester'
+          : firestoreAbout.fullName,
+      profilePhotoUrl: resolvedPhoto,
+    };
+  }, [firestoreAbout]);
+
+  const contactContent = firestoreContact ?? DEFAULT_CONTACT_CONTENT;
+
+  const settingsContent = useMemo<SettingsContent>(() => {
+    if (!firestoreSettings) return DEFAULT_SETTINGS_CONTENT;
+    return {
+      ...firestoreSettings,
+      brandName:
+        !firestoreSettings.brandName || firestoreSettings.brandName === 'Kaelen Voss'
+          ? 'Temple Sylvester'
+          : firestoreSettings.brandName,
+      studioName: firestoreSettings.studioName || DEFAULT_SETTINGS_CONTENT.studioName,
+      logoUrl: firestoreSettings.logoUrl || DEFAULT_BRAND_LOGO_URL,
+      seoTitle: firestoreSettings.seoTitle?.includes('Kaelen Voss')
+        ? DEFAULT_SETTINGS_CONTENT.seoTitle
+        : firestoreSettings.seoTitle || DEFAULT_SETTINGS_CONTENT.seoTitle,
+      seoDescription:
+        firestoreSettings.seoDescription || DEFAULT_SETTINGS_CONTENT.seoDescription,
+      ogImage: firestoreSettings.ogImage || DEFAULT_OG_IMAGE_URL,
+      ogSiteName: firestoreSettings.ogSiteName || DEFAULT_SETTINGS_CONTENT.ogSiteName,
+      twitterCard: firestoreSettings.twitterCard || DEFAULT_SETTINGS_CONTENT.twitterCard,
+    };
+  }, [firestoreSettings]);
+
+  const value: PortfolioContextValue = {
+    user,
+    authReady,
+    isAdmin,
+    isOwner,
+    primaryDelisted,
+    ownerConfig,
+    authError,
+    signInAdmin,
+    signOutAdmin,
+    backupAdmins,
+    addBackupAdminEmail,
+    removeBackupAdminEmail,
+    delistPrimaryOwner,
+    relistPrimaryOwner,
+    requestCodeRecovery,
+    loading,
+    hasFirestoreContent,
+    projects,
+    publishedProjects,
+    featuredProjects,
+    categories,
+    services,
+    visibleServices,
+    testimonials,
+    visibleTestimonials,
+    homeContent,
+    aboutContent,
+    contactContent,
+    settingsContent,
+    mediaAssets,
+    enquiries,
+    seedInitialContent,
+    saveProject,
+    deleteProject,
+    saveCategory,
+    deleteCategory,
+    saveService,
+    deleteService,
+    saveTestimonial,
+    deleteTestimonial,
+    saveSiteContent,
+    saveMediaRecord,
+    deleteMediaRecord,
+    submitEnquiry,
+    updateEnquiryStatus,
+    deleteEnquiry,
+  };
+
+  return <PortfolioContext.Provider value={value}>{children}</PortfolioContext.Provider>;
+};
+
+export function usePortfolio(): PortfolioContextValue {
+  const ctx = useContext(PortfolioContext);
+  if (!ctx) throw new Error('usePortfolio must be used within PortfolioProvider');
+  return ctx;
+}
