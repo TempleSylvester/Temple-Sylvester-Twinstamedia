@@ -1,7 +1,7 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
+import { FirebaseApp, initializeApp } from 'firebase/app';
+import { Auth, GoogleAuthProvider, getAuth } from 'firebase/auth';
+import { Firestore, doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { FirebaseStorage, getStorage } from 'firebase/storage';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -33,21 +33,42 @@ const firebaseConfig: FirebaseAppletConfig = {
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || localConfig?.measurementId || '',
 };
 
-const app = initializeApp(firebaseConfig);
-
+export const ADMIN_EMAIL = 'templesylvester4all@gmail.com';
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId || '(default)';
-export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
-export const auth = getAuth(app);
-export const storage = getStorage(app);
+export const STORAGE_BUCKET = firebaseConfig.storageBucket;
+
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
+);
+
+let app: FirebaseApp | null = null;
+let db: Firestore | null = null;
+let auth: Auth | null = null;
+let storage: FirebaseStorage | null = null;
+
+if (isFirebaseConfigured) {
+  try {
+    app = initializeApp(firebaseConfig);
+    db = getFirestore(app, FIRESTORE_DATABASE_ID);
+    auth = getAuth(app);
+    storage = getStorage(app);
+  } catch (err) {
+    console.warn('Firebase initialization skipped:', err);
+    app = null;
+    db = null;
+    auth = null;
+    storage = null;
+  }
+}
+
+export { app, db, auth, storage };
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const ADMIN_EMAIL = 'templesylvester4all@gmail.com';
-export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
-export const STORAGE_BUCKET = firebaseConfig.storageBucket;
-
 async function testConnection() {
-  if (!firebaseConfig.apiKey || !firebaseConfig.projectId) return;
+  if (!isFirebaseConfigured || !db) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {

@@ -31,7 +31,7 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const currentUser = auth.currentUser;
+  const currentUser = auth?.currentUser ?? null;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {

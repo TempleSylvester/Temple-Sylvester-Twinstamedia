@@ -28,6 +28,11 @@ export function uploadImageToStorage(
   onProgress?: (percent: number) => void
 ): Promise<UploadResult> {
   return new Promise((resolve, reject) => {
+    if (!storage) {
+      reject(new Error('Media storage is not configured in this environment.'));
+      return;
+    }
+
     const validationError = validateImageFile(file);
     if (validationError) {
       reject(new Error(validationError));
@@ -71,7 +76,7 @@ export function uploadImageToStorage(
 }
 
 export async function deleteImageFromStorage(storagePath?: string): Promise<void> {
-  if (!storagePath) return;
+  if (!storagePath || !storage) return;
   try {
     await deleteObject(ref(storage, storagePath));
   } catch (err) {

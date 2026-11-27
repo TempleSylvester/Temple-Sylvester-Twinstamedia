@@ -113,8 +113,12 @@ export const ContactPage: React.FC = () => {
       setDescription('');
       setTouched({});
       setSubmitAttempted(false);
-    } catch {
-      setErrorMsg('Could not send your enquiry right now. Please try again.');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not send your enquiry right now. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }

@@ -35,7 +35,7 @@ import { AdminSeoManager } from '../components/admin/AdminSeoManager';
 import { AdminServices } from '../components/admin/AdminServices';
 import { AdminTestimonials } from '../components/admin/AdminTestimonials';
 import { usePortfolio } from '../context/PortfolioContext';
-import { ADMIN_EMAIL } from '../firebase';
+import { ADMIN_EMAIL, isFirebaseConfigured } from '../firebase';
 
 type AdminTab =
   | 'overview'
@@ -111,7 +111,14 @@ export const AdminPage: React.FC = () => {
             </div>
           )}
 
-          {user && !isAdmin ? (
+          {!isFirebaseConfigured ? (
+            <div
+              role="status"
+              className="p-3.5 rounded-lg bg-[#690000]/10 dark:bg-[#690000]/25 border border-[#690000]/25 dark:border-[#AA0000]/40 text-xs text-[#4D2D2D] dark:text-[#DCC8C8] leading-relaxed"
+            >
+              Studio authentication is currently offline because Firebase configuration is not connected in this deployment. The public portfolio continues running with its built-in showcase content.
+            </div>
+          ) : user && !isAdmin ? (
             <div className="space-y-3">
               <p className="text-xs text-[#5E4A4A] dark:text-[#B8A6A6]">
                 Signed in as{' '}

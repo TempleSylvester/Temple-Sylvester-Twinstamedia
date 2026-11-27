@@ -340,7 +340,7 @@ export const ProjectDetailPage: React.FC = () => {
             <MetricsChartSkeleton />
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center bg-white dark:bg-[#170000] border border-[#690000]/15 dark:border-[#AA0000]/25 rounded-2xl p-6 sm:p-8">
-              <div className="lg:col-span-8 h-[300px] w-full">
+              <div className="lg:col-span-8 h-[300px] w-full min-w-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={metricsData}

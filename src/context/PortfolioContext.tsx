@@ -24,6 +24,7 @@ import {
   auth,
   db,
   googleProvider,
+  isFirebaseConfigured,
 } from '../firebase';
 import { OperationType, handleFirestoreError } from '../lib/firestoreError';
 import { sanitizeHref, sanitizeImageUrl } from '../lib/urlSafety';
@@ -163,6 +164,17 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   // Monitor auth state and verify admin / backup admin authorization
   useEffect(() => {
+    if (!isFirebaseConfigured || !auth || !db) {
+      setUser(null);
+      setIsAdmin(false);
+      setIsOwner(false);
+      setPrimaryDelisted(false);
+      setOwnerConfig(null);
+      setAuthReady(true);
+      return;
+    }
+
+    const database = db;
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthError(null);
@@ -188,7 +200,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       if (ownerEmailMatches) {
         try {
-          const ownerConfigSnap = await getDoc(doc(db, 'accessConfig', 'primaryOwner')).catch(
+          const ownerConfigSnap = await getDoc(doc(database, 'accessConfig', 'primaryOwner')).catch(
             () => null
           );
           const configData = ownerConfigSnap?.exists()
@@ -217,9 +229,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       try {
         const [adminDoc, backupDoc] = await Promise.all([
-          getDoc(doc(db, 'admins', nextUser.uid)).catch(() => null),
+          getDoc(doc(database, 'admins', nextUser.uid)).catch(() => null),
           normalizedEmail && EMAIL_KEY_REGEX.test(normalizedEmail)
-            ? getDoc(doc(db, 'backupAdmins', normalizedEmail)).catch(() => null)
+            ? getDoc(doc(database, 'backupAdmins', normalizedEmail)).catch(() => null)
             : Promise.resolve(null),
         ]);
 
@@ -248,11 +260,17 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   useEffect(() => {
     if (!authReady) return;
 
+    if (!isFirebaseConfigured || !db) {
+      setLoading(false);
+      return;
+    }
+
+    const database = db;
     const unsubscribers: (() => void)[] = [];
 
     const projectsQuery = isAdmin
-      ? collection(db, 'projects')
-      : query(collection(db, 'projects'), where('status', '==', 'published'));
+      ? collection(database, 'projects')
+      : query(collection(database, 'projects'), where('status', '==', 'published'));
 
     unsubscribers.push(
       onSnapshot(
@@ -268,15 +286,15 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setLoading(false);
         },
         (error) => {
+          console.warn('Live projects unavailable; using built-in showcase defaults.', error);
           setLoading(false);
-          handleFirestoreError(error, OperationType.LIST, 'projects');
         }
       )
     );
 
     unsubscribers.push(
       onSnapshot(
-        collection(db, 'categories'),
+        collection(database, 'categories'),
         (snapshot) => {
           const items = snapshot.docs.map((d) => ({
             id: d.id,
@@ -287,14 +305,14 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (items.length > 0) setHasFirestoreContent(true);
         },
         (error) => {
-          handleFirestoreError(error, OperationType.LIST, 'categories');
+          console.warn('Live categories unavailable; using built-in defaults.', error);
         }
       )
     );
 
     const servicesQuery = isAdmin
-      ? collection(db, 'services')
-      : query(collection(db, 'services'), where('visible', '==', true));
+      ? collection(database, 'services')
+      : query(collection(database, 'services'), where('visible', '==', true));
 
     unsubscribers.push(
       onSnapshot(
@@ -309,14 +327,14 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (items.length > 0) setHasFirestoreContent(true);
         },
         (error) => {
-          handleFirestoreError(error, OperationType.LIST, 'services');
+          console.warn('Live services unavailable; using built-in defaults.', error);
         }
       )
     );
 
     const testimonialsQuery = isAdmin
-      ? collection(db, 'testimonials')
-      : query(collection(db, 'testimonials'), where('visible', '==', true));
+      ? collection(database, 'testimonials')
+      : query(collection(database, 'testimonials'), where('visible', '==', true));
 
     unsubscribers.push(
       onSnapshot(
@@ -331,14 +349,14 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (items.length > 0) setHasFirestoreContent(true);
         },
         (error) => {
-          handleFirestoreError(error, OperationType.LIST, 'testimonials');
+          console.warn('Live testimonials unavailable; using built-in defaults.', error);
         }
       )
     );
 
     unsubscribers.push(
       onSnapshot(
-        collection(db, 'siteContent'),
+        collection(database, 'siteContent'),
         (snapshot) => {
           if (!snapshot.empty) {
             setHasFirestoreContent(true);
@@ -352,7 +370,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           });
         },
         (error) => {
-          handleFirestoreError(error, OperationType.LIST, 'siteContent');
+          console.warn('Live site content unavailable; using built-in defaults.', error);
         }
       )
     );
@@ -360,7 +378,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (isAdmin) {
       unsubscribers.push(
         onSnapshot(
-          collection(db, 'media'),
+          collection(database, 'media'),
           (snapshot) => {
             const items = snapshot.docs.map((d) => ({
               id: d.id,
@@ -369,14 +387,14 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             setMediaAssets(items);
           },
           (error) => {
-            handleFirestoreError(error, OperationType.LIST, 'media');
+            console.warn('Unable to subscribe to media assets:', error);
           }
         )
       );
 
       unsubscribers.push(
         onSnapshot(
-          collection(db, 'enquiries'),
+          collection(database, 'enquiries'),
           (snapshot) => {
             const items = snapshot.docs.map((d) => ({
               id: d.id,
@@ -385,13 +403,13 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             setEnquiries(items);
           },
           (error) => {
-            handleFirestoreError(error, OperationType.LIST, 'enquiries');
+            console.warn('Unable to subscribe to enquiries:', error);
           }
         )
       );
       unsubscribers.push(
         onSnapshot(
-          doc(db, 'accessConfig', 'primaryOwner'),
+          doc(database, 'accessConfig', 'primaryOwner'),
           (snap) => {
             if (snap.exists()) {
               const data = snap.data() as PrimaryOwnerConfig;
@@ -411,7 +429,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (isOwner || primaryDelisted) {
         unsubscribers.push(
           onSnapshot(
-            collection(db, 'backupAdmins'),
+            collection(database, 'backupAdmins'),
             (snapshot) => {
               const items = snapshot.docs.map((d) => ({
                 id: d.id,
@@ -420,7 +438,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               setBackupAdmins(items);
             },
             (error) => {
-              handleFirestoreError(error, OperationType.LIST, 'backupAdmins');
+              console.warn('Unable to subscribe to backup admin list:', error);
             }
           )
         );
@@ -440,6 +458,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const signInAdmin = useCallback(async () => {
     setAuthError(null);
+    if (!isFirebaseConfigured || !auth || !db) {
+      setAuthError('Studio authentication is unavailable because Firebase is not connected in this deployment.');
+      return;
+    }
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const signedEmail = result.user.email?.trim().toLowerCase() ?? '';
@@ -472,11 +494,15 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const signOutAdmin = useCallback(async () => {
     setAuthError(null);
+    if (!auth) return;
     await firebaseSignOut(auth);
   }, []);
 
   const addBackupAdminEmail = useCallback(
     async (rawEmail: string, label?: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
       const canManage = isOwner || (primaryDelisted && isAdmin);
       if (!canManage || !user?.email) {
         throw new Error('Only the active owner or an authorized backup admin (while primary is delisted) can add backup sign-in accounts.');
@@ -506,6 +532,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const removeBackupAdminEmail = useCallback(
     async (emailKey: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
       const canManage = isOwner || (primaryDelisted && isAdmin);
       if (!canManage) return;
       if (primaryDelisted && backupAdmins.length <= 1) {
@@ -523,6 +552,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const delistPrimaryOwner = useCallback(
     async (code: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
       if (!isOwner || !user?.email) {
         throw new Error('Only the active primary owner can delist this email.');
       }
@@ -577,6 +609,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const relistPrimaryOwner = useCallback(
     async (code: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
       if (!isAdmin || !user?.email) {
         throw new Error('You must be signed in as an authorized administrator.');
       }
@@ -623,6 +658,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const requestCodeRecovery = useCallback(
     async (targetEmail: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
       const canManage = isOwner || (primaryDelisted && isAdmin);
       if (!canManage || !user?.email) {
         throw new Error('Only an authorized owner or backup administrator can recover the security code.');
@@ -672,13 +710,14 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const seedInitialContent = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!isAdmin || !isFirebaseConfigured || !db) return;
+    const database = db;
     try {
-      const batch = writeBatch(db);
-      const existingProjects = await getDocs(collection(db, 'projects'));
+      const batch = writeBatch(database);
+      const existingProjects = await getDocs(collection(database, 'projects'));
       if (existingProjects.empty) {
         DEFAULT_PROJECTS.forEach((proj) => {
-          const ref = doc(db, 'projects', proj.id);
+          const ref = doc(database, 'projects', proj.id);
           const { id: _id, ...rest } = proj;
           batch.set(ref, {
             ...rest,
@@ -688,10 +727,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }
 
-      const existingCats = await getDocs(collection(db, 'categories'));
+      const existingCats = await getDocs(collection(database, 'categories'));
       if (existingCats.empty) {
         DEFAULT_CATEGORIES.forEach((cat) => {
-          const ref = doc(db, 'categories', cat.id);
+          const ref = doc(database, 'categories', cat.id);
           const { id: _id, ...rest } = cat;
           batch.set(ref, {
             ...rest,
@@ -700,10 +739,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }
 
-      const existingServices = await getDocs(collection(db, 'services'));
+      const existingServices = await getDocs(collection(database, 'services'));
       if (existingServices.empty) {
         DEFAULT_SERVICES.forEach((srv) => {
-          const ref = doc(db, 'services', srv.id);
+          const ref = doc(database, 'services', srv.id);
           const { id: _id, ...rest } = srv;
           batch.set(ref, {
             ...rest,
@@ -712,10 +751,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }
 
-      const existingTestimonials = await getDocs(collection(db, 'testimonials'));
+      const existingTestimonials = await getDocs(collection(database, 'testimonials'));
       if (existingTestimonials.empty) {
         DEFAULT_TESTIMONIALS.forEach((item) => {
-          const ref = doc(db, 'testimonials', item.id);
+          const ref = doc(database, 'testimonials', item.id);
           const { id: _id, ...rest } = item;
           batch.set(ref, {
             ...rest,
@@ -724,28 +763,28 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }
 
-      const existingSite = await getDocs(collection(db, 'siteContent'));
+      const existingSite = await getDocs(collection(database, 'siteContent'));
       const existingIds = new Set(existingSite.docs.map((d) => d.id));
       if (!existingIds.has('home')) {
-        batch.set(doc(db, 'siteContent', 'home'), {
+        batch.set(doc(database, 'siteContent', 'home'), {
           ...DEFAULT_HOME_CONTENT,
           updatedAt: serverTimestamp(),
         });
       }
       if (!existingIds.has('about')) {
-        batch.set(doc(db, 'siteContent', 'about'), {
+        batch.set(doc(database, 'siteContent', 'about'), {
           ...DEFAULT_ABOUT_CONTENT,
           updatedAt: serverTimestamp(),
         });
       }
       if (!existingIds.has('contact')) {
-        batch.set(doc(db, 'siteContent', 'contact'), {
+        batch.set(doc(database, 'siteContent', 'contact'), {
           ...DEFAULT_CONTACT_CONTENT,
           updatedAt: serverTimestamp(),
         });
       }
       if (!existingIds.has('settings')) {
-        batch.set(doc(db, 'siteContent', 'settings'), {
+        batch.set(doc(database, 'siteContent', 'settings'), {
           ...DEFAULT_SETTINGS_CONTENT,
           updatedAt: serverTimestamp(),
         });
@@ -760,6 +799,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const saveProject = useCallback(
     async (project: Omit<ProjectItem, 'createdAt' | 'updatedAt'>, isNew: boolean) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
       const path = `projects/${project.id}`;
       try {
         const { id, ...fields } = project;
@@ -821,6 +863,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const deleteProject = useCallback(async (id: string) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     try {
       await deleteDoc(doc(db, 'projects', id));
     } catch (error) {
@@ -829,6 +874,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const saveCategory = useCallback(async (category: Omit<CategoryItem, 'updatedAt'>) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     const path = `categories/${category.id}`;
     try {
       const ref = doc(db, 'categories', category.id);
@@ -849,6 +897,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const deleteCategory = useCallback(async (id: string) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     try {
       await deleteDoc(doc(db, 'categories', id));
     } catch (error) {
@@ -857,6 +908,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const saveService = useCallback(async (service: Omit<ServiceItem, 'updatedAt'>) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     const path = `services/${service.id}`;
     try {
       const ref = doc(db, 'services', service.id);
@@ -879,6 +933,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const deleteService = useCallback(async (id: string) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     try {
       await deleteDoc(doc(db, 'services', id));
     } catch (error) {
@@ -887,6 +944,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const saveTestimonial = useCallback(async (testimonial: Omit<TestimonialItem, 'updatedAt'>) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     const path = `testimonials/${testimonial.id}`;
     try {
       const ref = doc(db, 'testimonials', testimonial.id);
@@ -910,6 +970,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const deleteTestimonial = useCallback(async (id: string) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     try {
       await deleteDoc(doc(db, 'testimonials', id));
     } catch (error) {
@@ -922,6 +985,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       docId: 'home' | 'about' | 'contact' | 'settings',
       data: HomeContent | AboutContent | ContactContent | SettingsContent
     ) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
       const path = `siteContent/${docId}`;
       try {
         const ref = doc(db, 'siteContent', docId);
@@ -980,6 +1046,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const saveMediaRecord = useCallback(async (asset: Omit<MediaAssetItem, 'createdAt'>) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     const path = `media/${asset.id}`;
     try {
       const { id, ...rest } = asset;
@@ -1000,6 +1069,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const deleteMediaRecord = useCallback(async (id: string) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     try {
       await deleteDoc(doc(db, 'media', id));
     } catch (error) {
@@ -1015,6 +1087,11 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       budgetRange: string;
       description: string;
     }) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error(
+          'Unable to submit the enquiry form right now. Please reach out directly via email or WhatsApp.'
+        );
+      }
       const id = `enq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const path = `enquiries/${id}`;
       try {
@@ -1036,6 +1113,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateEnquiryStatus = useCallback(
     async (id: string, status: 'new' | 'reviewed' | 'archived') => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
       try {
         await updateDoc(doc(db, 'enquiries', id), { status });
       } catch (error) {
@@ -1046,6 +1126,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const deleteEnquiry = useCallback(async (id: string) => {
+    if (!isFirebaseConfigured || !db) {
+      throw new Error('Studio CMS database is not connected in this environment.');
+    }
     try {
       await deleteDoc(doc(db, 'enquiries', id));
     } catch (error) {
