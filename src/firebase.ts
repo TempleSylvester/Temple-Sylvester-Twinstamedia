@@ -20,11 +20,20 @@ const localConfigModules = import.meta.glob<{ default: FirebaseAppletConfig }>(
 );
 const localConfig = localConfigModules['/firebase-applet-config.json']?.default;
 
+const projectId =
+  import.meta.env.VITE_FIREBASE_PROJECT_ID || localConfig?.projectId || '';
+
 const firebaseConfig: FirebaseAppletConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || localConfig?.apiKey || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || localConfig?.authDomain || '',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || localConfig?.projectId || '',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || localConfig?.storageBucket || '',
+  authDomain:
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
+    localConfig?.authDomain ||
+    (projectId ? `${projectId}.firebaseapp.com` : ''),
+  projectId,
+  storageBucket:
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
+    localConfig?.storageBucket ||
+    (projectId ? `${projectId}.firebasestorage.app` : ''),
   messagingSenderId:
     import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || localConfig?.messagingSenderId || '',
   appId: import.meta.env.VITE_FIREBASE_APP_ID || localConfig?.appId || '',

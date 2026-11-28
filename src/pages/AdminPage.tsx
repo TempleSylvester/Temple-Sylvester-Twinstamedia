@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Briefcase,
+  Check,
+  Copy,
   Database,
+  ExternalLink,
   FileText,
   FolderKanban,
   Globe,
@@ -35,7 +38,7 @@ import { AdminSeoManager } from '../components/admin/AdminSeoManager';
 import { AdminServices } from '../components/admin/AdminServices';
 import { AdminTestimonials } from '../components/admin/AdminTestimonials';
 import { usePortfolio } from '../context/PortfolioContext';
-import { ADMIN_EMAIL, isFirebaseConfigured } from '../firebase';
+import { ADMIN_EMAIL, FIREBASE_PROJECT_ID, isFirebaseConfigured } from '../firebase';
 
 type AdminTab =
   | 'overview'
@@ -59,7 +62,9 @@ export const AdminPage: React.FC = () => {
     isOwner,
     primaryDelisted,
     authError,
+    authErrorCode,
     signInAdmin,
+    signInAdminWithRedirect,
     signOutAdmin,
     projects,
     publishedProjects,
@@ -75,6 +80,8 @@ export const AdminPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [copiedHost, setCopiedHost] = useState(false);
 
   if (!authReady) {
     return (
@@ -105,9 +112,77 @@ export const AdminPage: React.FC = () => {
           {authError && (
             <div
               role="alert"
-              className="p-3.5 rounded-lg bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+              className="p-3.5 rounded-lg bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2] space-y-2.5"
             >
-              {authError}
+              <p className="leading-relaxed">{authError}</p>
+
+              {authErrorCode === 'auth/unauthorized-domain' && typeof window !== 'undefined' && (
+                <div className="pt-2 border-t border-[#AA0000]/25 space-y-2">
+                  <div className="flex items-center justify-between gap-2 bg-white/80 dark:bg-[#100000] border border-[#690000]/20 dark:border-white/10 rounded px-2.5 py-1.5">
+                    <span className="font-mono-tabular text-[11px] truncate select-all">
+                      {window.location.hostname}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(window.location.hostname);
+                        setCopiedHost(true);
+                        window.setTimeout(() => setCopiedHost(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] shrink-0 cursor-pointer"
+                    >
+                      {copiedHost ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedHost ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                  <a
+                    href={
+                      FIREBASE_PROJECT_ID
+                        ? `https://console.firebase.google.com/project/${encodeURIComponent(
+                            FIREBASE_PROJECT_ID
+                          )}/authentication/settings`
+                        : 'https://console.firebase.google.com/'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] hover:underline"
+                  >
+                    <span>Open Firebase Authorized Domains</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              )}
+
+              {authErrorCode === 'auth/popup-blocked' && typeof window !== 'undefined' && (
+                <div className="pt-2 border-t border-[#AA0000]/25 flex flex-wrap gap-2">
+                  {window.self !== window.top ? (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#690000] hover:bg-[#AA0000] text-white text-[11px] font-semibold transition-colors"
+                    >
+                      <span>Open Admin in New Tab</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setSigningIn(true);
+                        try {
+                          await signInAdminWithRedirect();
+                        } finally {
+                          setSigningIn(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#690000] hover:bg-[#AA0000] text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                    >
+                      <span>Sign In via Page Redirect</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -136,13 +211,41 @@ export const AdminPage: React.FC = () => {
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={signInAdmin}
-              className="w-full py-3 bg-[#690000] hover:bg-[#AA0000] text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
-            >
-              Sign In with Google
-            </button>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={async () => {
+                  setSigningIn(true);
+                  try {
+                    await signInAdmin();
+                  } finally {
+                    setSigningIn(false);
+                  }
+                }}
+                className="w-full py-3 bg-[#690000] hover:bg-[#AA0000] disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                {signingIn ? 'Opening Google Sign-In...' : 'Sign In with Google'}
+              </button>
+
+              {typeof window !== 'undefined' && window.self === window.top && (
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={async () => {
+                    setSigningIn(true);
+                    try {
+                      await signInAdminWithRedirect();
+                    } finally {
+                      setSigningIn(false);
+                    }
+                  }}
+                  className="w-full py-2 text-xs font-medium text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#AA0000] dark:hover:text-[#F7F2F2] transition-colors cursor-pointer"
+                >
+                  Pop-up blocked? Sign in with page redirect instead
+                </button>
+              )}
+            </div>
           )}
 
           <div className="pt-2 border-t border-[#690000]/10 dark:border-white/10 text-center">

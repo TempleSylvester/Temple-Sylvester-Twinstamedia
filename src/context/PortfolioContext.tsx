@@ -1,8 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   User,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
 import {
@@ -74,6 +76,64 @@ function generateRecoverySecurityCode(): string {
   return String(100000 + (arr[0] % 900000));
 }
 
+function isEmbeddedIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function formatAuthError(err: unknown): { code: string; message: string } {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  switch (code) {
+    case 'auth/popup-blocked':
+      return {
+        code,
+        message: isEmbeddedIframe()
+          ? 'Your browser blocked the Google sign-in pop-up inside this embedded preview. Allow pop-ups for this site or open Studio Admin in a new browser tab to sign in.'
+          : 'Your browser blocked the Google sign-in pop-up. Allow pop-ups for this site or use Page Redirect Sign-In below.',
+      };
+    case 'auth/unauthorized-domain':
+      return {
+        code,
+        message: hostname
+          ? `The domain "${hostname}" is not authorized for Firebase Authentication yet. Add it under Firebase Console → Authentication → Settings → Authorized domains.`
+          : 'This domain is not authorized for Firebase Authentication yet. Add it under Firebase Console → Authentication → Settings → Authorized domains.',
+      };
+    case 'auth/popup-closed-by-user':
+      return {
+        code,
+        message: 'Google sign-in was closed before completing. Please try again.',
+      };
+    case 'auth/cancelled-popup-request':
+      return {
+        code,
+        message: 'A previous sign-in window was still open. Please try signing in again.',
+      };
+    case 'auth/operation-not-allowed':
+      return {
+        code,
+        message: 'Google Sign-In is not enabled for this Firebase project. Enable the Google provider in Firebase Console → Authentication → Sign-in method.',
+      };
+    case 'auth/network-request-failed':
+      return {
+        code,
+        message: 'Network error while reaching Google Sign-In. Please check your connection and try again.',
+      };
+    default:
+      return {
+        code,
+        message: err instanceof Error ? err.message : 'Unable to sign in.',
+      };
+  }
+}
+
 interface PortfolioContextValue {
   // Auth
   user: User | null;
@@ -83,7 +143,9 @@ interface PortfolioContextValue {
   primaryDelisted: boolean;
   ownerConfig: PrimaryOwnerConfig | null;
   authError: string | null;
+  authErrorCode: string | null;
   signInAdmin: () => Promise<void>;
+  signInAdminWithRedirect: () => Promise<void>;
   signOutAdmin: () => Promise<void>;
   backupAdmins: BackupAdminItem[];
   addBackupAdminEmail: (email: string, label?: string) => Promise<void>;
@@ -147,6 +209,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [primaryDelisted, setPrimaryDelisted] = useState(false);
   const [ownerConfig, setOwnerConfig] = useState<PrimaryOwnerConfig | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [firestoreProjects, setFirestoreProjects] = useState<ProjectItem[]>([]);
@@ -174,10 +237,21 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return;
     }
 
+    let active = true;
     const database = db;
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+    const authClient = auth;
+
+    void getRedirectResult(authClient).catch((err) => {
+      if (!active) return;
+      const formatted = formatAuthError(err);
+      setAuthErrorCode(formatted.code || null);
+      setAuthError(formatted.message);
+    });
+
+    const unsubscribe = onAuthStateChanged(authClient, async (nextUser) => {
       setUser(nextUser);
       setAuthError(null);
+      setAuthErrorCode(null);
       if (!nextUser) {
         setIsAdmin(false);
         setIsOwner(false);
@@ -253,7 +327,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   // Subscribe to public portfolio data (or full admin view when authenticated as admin)
@@ -458,42 +535,54 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const signInAdmin = useCallback(async () => {
     setAuthError(null);
+    setAuthErrorCode(null);
     if (!isFirebaseConfigured || !auth || !db) {
       setAuthError('Studio authentication is unavailable because Firebase is not connected in this deployment.');
       return;
     }
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const signedEmail = result.user.email?.trim().toLowerCase() ?? '';
-      const isPrimaryEmail = signedEmail === ADMIN_EMAIL.toLowerCase();
-
-      const ownerConfigSnap = isPrimaryEmail
-        ? await getDoc(doc(db, 'accessConfig', 'primaryOwner')).catch(() => null)
-        : null;
-      const isDelisted = ownerConfigSnap?.exists() && ownerConfigSnap.data()?.delisted === true;
-
-      if (!isPrimaryEmail || isDelisted) {
-        const [adminDoc, backupDoc] = await Promise.all([
-          getDoc(doc(db, 'admins', result.user.uid)).catch(() => null),
-          signedEmail && EMAIL_KEY_REGEX.test(signedEmail)
-            ? getDoc(doc(db, 'backupAdmins', signedEmail)).catch(() => null)
-            : Promise.resolve(null),
-        ]);
-        if (!adminDoc?.exists() && !backupDoc?.exists()) {
-          setAuthError(
-            isDelisted
-              ? 'Primary access for this portal is currently delisted. Please sign in with an authorized backup account.'
-              : 'This Google account is not authorized to access Studio Admin.'
-          );
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const formatted = formatAuthError(err);
+      if (
+        (formatted.code === 'auth/popup-blocked' ||
+          formatted.code === 'auth/operation-not-supported-in-this-environment') &&
+        !isEmbeddedIframe()
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          const redirectFormatted = formatAuthError(redirectErr);
+          setAuthErrorCode(redirectFormatted.code || null);
+          setAuthError(redirectFormatted.message);
+          return;
         }
       }
+      setAuthErrorCode(formatted.code || null);
+      setAuthError(formatted.message);
+    }
+  }, []);
+
+  const signInAdminWithRedirect = useCallback(async () => {
+    setAuthError(null);
+    setAuthErrorCode(null);
+    if (!isFirebaseConfigured || !auth) {
+      setAuthError('Studio authentication is unavailable because Firebase is not connected in this deployment.');
+      return;
+    }
+    try {
+      await signInWithRedirect(auth, googleProvider);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to sign in.');
+      const formatted = formatAuthError(err);
+      setAuthErrorCode(formatted.code || null);
+      setAuthError(formatted.message);
     }
   }, []);
 
   const signOutAdmin = useCallback(async () => {
     setAuthError(null);
+    setAuthErrorCode(null);
     if (!auth) return;
     await firebaseSignOut(auth);
   }, []);
@@ -1242,7 +1331,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     primaryDelisted,
     ownerConfig,
     authError,
+    authErrorCode,
     signInAdmin,
+    signInAdminWithRedirect,
     signOutAdmin,
     backupAdmins,
     addBackupAdminEmail,
