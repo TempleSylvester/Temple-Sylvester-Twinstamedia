@@ -238,28 +238,36 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
 
     let active = true;
+    let redirectError: { code: string; message: string } | null = null;
     const database = db;
     const authClient = auth;
 
     void getRedirectResult(authClient).catch((err) => {
       if (!active) return;
       const formatted = formatAuthError(err);
+      redirectError = formatted;
       setAuthErrorCode(formatted.code || null);
       setAuthError(formatted.message);
     });
 
     const unsubscribe = onAuthStateChanged(authClient, async (nextUser) => {
       setUser(nextUser);
-      setAuthError(null);
-      setAuthErrorCode(null);
       if (!nextUser) {
         setIsAdmin(false);
         setIsOwner(false);
         setPrimaryDelisted(false);
         setOwnerConfig(null);
+        if (redirectError) {
+          setAuthErrorCode(redirectError.code || null);
+          setAuthError(redirectError.message);
+        }
         setAuthReady(true);
         return;
       }
+
+      redirectError = null;
+      setAuthError(null);
+      setAuthErrorCode(null);
 
       if (!nextUser.emailVerified) {
         setIsAdmin(false);

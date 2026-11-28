@@ -82,6 +82,7 @@ export const AdminPage: React.FC = () => {
   const [seeding, setSeeding] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [copiedHost, setCopiedHost] = useState(false);
+  const [copiedEnvKeys, setCopiedEnvKeys] = useState(false);
 
   if (!authReady) {
     return (
@@ -187,11 +188,89 @@ export const AdminPage: React.FC = () => {
           )}
 
           {!isFirebaseConfigured ? (
-            <div
-              role="status"
-              className="p-3.5 rounded-lg bg-[#690000]/10 dark:bg-[#690000]/25 border border-[#690000]/25 dark:border-[#AA0000]/40 text-xs text-[#4D2D2D] dark:text-[#DCC8C8] leading-relaxed"
-            >
-              Studio authentication is currently offline because Firebase configuration is not connected in this deployment. The public portfolio continues running with its built-in showcase content.
+            <div className="space-y-4">
+              <button
+                type="button"
+                disabled
+                aria-disabled="true"
+                className="w-full py-3 bg-[#690000]/35 text-white/70 text-sm font-semibold rounded-lg cursor-not-allowed"
+              >
+                Sign In with Google (Firebase Not Connected)
+              </button>
+
+              <div
+                role="status"
+                className="p-4 rounded-lg bg-[#690000]/10 dark:bg-[#690000]/25 border border-[#690000]/25 dark:border-[#AA0000]/40 text-xs text-[#4D2D2D] dark:text-[#DCC8C8] space-y-3 leading-relaxed"
+              >
+                <p className="font-semibold text-[#170000] dark:text-[#F7F2F2]">
+                  Add Firebase Environment Variables to activate Sign-In
+                </p>
+                <p>
+                  Because API keys are kept out of GitHub for security, set these variables in your hosting dashboard (e.g. Vercel → Settings → Environment Variables), redeploy, and add this domain under Firebase Authentication → Authorized domains:
+                </p>
+
+                <div className="bg-white/80 dark:bg-[#100000] border border-[#690000]/20 dark:border-white/10 rounded p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[11px] text-[#170000] dark:text-[#F7F2F2]">
+                      Required Environment Variables
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(
+                          [
+                            'VITE_FIREBASE_API_KEY=',
+                            'VITE_FIREBASE_AUTH_DOMAIN=',
+                            'VITE_FIREBASE_PROJECT_ID=',
+                            'VITE_FIREBASE_DATABASE_ID=',
+                            'VITE_FIREBASE_STORAGE_BUCKET=',
+                            'VITE_FIREBASE_APP_ID=',
+                          ].join('\n')
+                        );
+                        setCopiedEnvKeys(true);
+                        window.setTimeout(() => setCopiedEnvKeys(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] shrink-0 cursor-pointer"
+                    >
+                      {copiedEnvKeys ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedEnvKeys ? 'Copied' : 'Copy Names'}</span>
+                    </button>
+                  </div>
+                  <p className="font-mono-tabular text-[11px] text-[#5E4A4A] dark:text-[#B8A6A6] break-all">
+                    VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, VITE_FIREBASE_DATABASE_ID, VITE_FIREBASE_STORAGE_BUCKET, VITE_FIREBASE_APP_ID (or single VITE_FIREBASE_CONFIG JSON)
+                  </p>
+                </div>
+
+                {typeof window !== 'undefined' && (
+                  <div className="flex items-center justify-between gap-2 bg-white/80 dark:bg-[#100000] border border-[#690000]/20 dark:border-white/10 rounded px-2.5 py-1.5">
+                    <span className="font-mono-tabular text-[11px] text-[#170000] dark:text-[#F7F2F2] truncate select-all">
+                      {window.location.hostname}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(window.location.hostname);
+                        setCopiedHost(true);
+                        window.setTimeout(() => setCopiedHost(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] shrink-0 cursor-pointer"
+                    >
+                      {copiedHost ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedHost ? 'Copied' : 'Copy Domain'}</span>
+                    </button>
+                  </div>
+                )}
+
+                <a
+                  href="https://console.firebase.google.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] hover:underline"
+                >
+                  <span>Open Firebase Console</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
             </div>
           ) : user && !isAdmin ? (
             <div className="space-y-3">

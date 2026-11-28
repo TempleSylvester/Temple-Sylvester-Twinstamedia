@@ -19,8 +19,9 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const rootDir = import.meta.dirname;
+          const distDir = path.resolve(rootDir, 'dist');
+          const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -30,7 +31,41 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'firebase-firestore',
+                test: /node_modules\/@firebase\/firestore/,
+              },
+              {
+                name: 'firebase-core',
+                test: /node_modules\/(firebase|@firebase\/(app|auth|storage|util|component|logger|installations|webchannel-wrapper))/,
+              },
+              {
+                name: 'charts-vendor',
+                test: /node_modules\/(recharts|d3-[^/]+|victory-vendor)/,
+              },
+              {
+                name: 'motion-vendor',
+                test: /node_modules\/(motion|framer-motion|gsap)/,
+              },
+              {
+                name: 'react-vendor',
+                test: /node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)/,
+              },
+              {
+                name: 'icons-vendor',
+                test: /node_modules\/lucide-react/,
+              },
+            ],
+          },
+        },
       },
     },
     server: {

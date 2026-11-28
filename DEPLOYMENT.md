@@ -26,7 +26,18 @@ Build the production bundle:
 ```bash
 npm run build
 ```
-Deploy the `dist/` output to Firebase Hosting (`firebase deploy --only hosting`) or Cloud Run / Vercel / Cloudflare Pages.
+Deploy the `dist/` output to Firebase Hosting (`firebase deploy --only hosting`) or Vercel / Cloud Run / Cloudflare Pages (`vercel.json` is included for SPA route rewrites).
+
+### Deploying via GitHub & Vercel
+Because `firebase-applet-config.json` is gitignored so no API configuration is pushed to GitHub, connect Firebase on Vercel by adding these Environment Variables in **Vercel → Project → Settings → Environment Variables** (either individually or as a single `VITE_FIREBASE_CONFIG` JSON string):
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_DATABASE_ID`
+- `VITE_FIREBASE_STORAGE_BUCKET`
+- `VITE_FIREBASE_APP_ID`
+
+After adding the variables, redeploy on Vercel and add your Vercel hostname (e.g. `temple-sylvester-twinstamedia.vercel.app`) to **Firebase Console → Authentication → Settings → Authorized domains**.
 
 To connect a custom domain later:
 1. In **Firebase Console -> Hosting -> Add custom domain** (or your hosting provider's Domain settings), enter your domain (e.g. `studio.yourdomain.com`).
