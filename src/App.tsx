@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { CrimsonAtmosphere } from './components/CrimsonAtmosphere';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SiteFooter } from './components/SiteFooter';
@@ -60,6 +61,7 @@ export default function App() {
           </BrowserRouter>
         </PortfolioProvider>
       </ThemeProvider>
+      <SpeedInsights />
     </ErrorBoundary>
   );
 }
