@@ -10,6 +10,7 @@ import { sanitizeHref, sanitizeImageUrl } from '../lib/urlSafety';
 export const AboutPage: React.FC = () => {
   const { aboutContent, contactContent, settingsContent } = usePortfolio();
   const [photoError, setPhotoError] = useState(false);
+  const [logoError, setLogoError] = useState(false);
 
   const studioName = settingsContent.studioName || 'Twinstamedia';
   const logoUrl = sanitizeImageUrl(settingsContent.logoUrl) || DEFAULT_BRAND_LOGO_URL;
@@ -52,12 +53,13 @@ export const AboutPage: React.FC = () => {
           03 &middot; Practice &amp; Background
         </p>
         <div className="flex items-center gap-4">
-          {logoUrl && (
+          {logoUrl && !logoError && (
             <img
               src={logoUrl}
               alt={`${studioName} brand mark`}
               decoding="async"
               referrerPolicy="no-referrer"
+              onError={() => setLogoError(true)}
               className="w-14 h-14 object-contain shrink-0"
             />
           )}
@@ -149,9 +151,9 @@ export const AboutPage: React.FC = () => {
                 Connect
               </p>
               <div className="flex flex-wrap gap-5">
-                {socialLinks.map((link) => (
+                {socialLinks.map((link, idx) => (
                   <a
-                    key={link.label}
+                    key={`${link.label}-${idx}`}
                     href={link.url}
                     target="_blank"
                     rel="noopener noreferrer"

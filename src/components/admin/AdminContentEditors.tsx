@@ -5,10 +5,13 @@ import {
   ADMIN_EMAIL,
   FIREBASE_PROJECT_ID,
   FIRESTORE_DATABASE_ID,
-  STORAGE_BUCKET,
 } from '../../firebase';
 import { DEFAULT_ABOUT_PHOTO_URL, DEFAULT_BRAND_LOGO_URL } from '../../lib/seedDefaults';
-import { uploadImageToStorage } from '../../lib/storageUpload';
+import {
+  CLOUDINARY_CLOUD_NAME,
+  isCloudinaryConfigured,
+  uploadImageToStorage,
+} from '../../lib/storageUpload';
 import { sanitizeHref, sanitizeImageUrl } from '../../lib/urlSafety';
 import { SocialLinkItem } from '../../types/portfolio';
 import { BrandMark } from '../BrandMark';
@@ -36,6 +39,7 @@ export const AdminAboutEditor: React.FC = () => {
   const [availability, setAvailability] = useState(aboutContent.availability);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoProgress, setPhotoProgress] = useState(0);
@@ -80,16 +84,18 @@ export const AdminAboutEditor: React.FC = () => {
       setPhotoError(
         err instanceof Error
           ? err.message
-          : 'Portrait upload failed. Ensure Firebase Storage is enabled or paste an image URL below.'
+          : 'Portrait upload failed. Please try again or paste an image URL below.'
       );
     } finally {
       setUploadingPhoto(false);
+      setPhotoProgress(0);
       e.target.value = '';
     }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveError(null);
     setSaving(true);
     try {
       await saveSiteContent('about', {
@@ -120,6 +126,8 @@ export const AdminAboutEditor: React.FC = () => {
       });
       setSavedToast(true);
       window.setTimeout(() => setSavedToast(false), 2500);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unable to save About Me changes.');
     } finally {
       setSaving(false);
     }
@@ -145,6 +153,15 @@ export const AdminAboutEditor: React.FC = () => {
           <span>{saving ? 'Saving...' : savedToast ? 'Saved' : 'Save About Me'}</span>
         </button>
       </div>
+
+      {saveError && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+        >
+          {saveError}
+        </div>
+      )}
 
       {/* Portrait Photo Direct Editor */}
       <div className={`${cardClass} space-y-5`}>
@@ -355,6 +372,7 @@ export const AdminContactEditor: React.FC = () => {
   const [newUrl, setNewUrl] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
 
   useEffect(() => {
     setEmail(contactContent.email);
@@ -367,6 +385,7 @@ export const AdminContactEditor: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setContactError(null);
     setSaving(true);
     try {
       await saveSiteContent('contact', {
@@ -380,6 +399,8 @@ export const AdminContactEditor: React.FC = () => {
       });
       setSavedToast(true);
       window.setTimeout(() => setSavedToast(false), 2500);
+    } catch (err) {
+      setContactError(err instanceof Error ? err.message : 'Unable to save contact information.');
     } finally {
       setSaving(false);
     }
@@ -406,6 +427,15 @@ export const AdminContactEditor: React.FC = () => {
             <span>{saving ? 'Saving...' : savedToast ? 'Saved' : 'Save Contact Details'}</span>
           </button>
         </div>
+
+        {contactError && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+          >
+            {contactError}
+          </div>
+        )}
 
         <div className={`${cardClass} space-y-4`}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -570,12 +600,19 @@ export const AdminContactEditor: React.FC = () => {
                     </a>
                     <select
                       value={enq.status}
-                      onChange={(e) =>
-                        updateEnquiryStatus(
-                          enq.id,
-                          e.target.value as 'new' | 'reviewed' | 'archived'
-                        )
-                      }
+                      onChange={async (e) => {
+                        setContactError(null);
+                        try {
+                          await updateEnquiryStatus(
+                            enq.id,
+                            e.target.value as 'new' | 'reviewed' | 'archived'
+                          );
+                        } catch (err) {
+                          setContactError(
+                            err instanceof Error ? err.message : 'Unable to update enquiry status.'
+                          );
+                        }
+                      }}
                       className="px-2.5 py-1 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 rounded text-xs text-[#170000] dark:text-[#F7F2F2]"
                     >
                       <option value="new">New</option>
@@ -584,7 +621,16 @@ export const AdminContactEditor: React.FC = () => {
                     </select>
                     <button
                       type="button"
-                      onClick={() => deleteEnquiry(enq.id)}
+                      onClick={async () => {
+                        setContactError(null);
+                        try {
+                          await deleteEnquiry(enq.id);
+                        } catch (err) {
+                          setContactError(
+                            err instanceof Error ? err.message : 'Unable to delete enquiry.'
+                          );
+                        }
+                      }}
                       aria-label={`Delete enquiry from ${enq.name}`}
                       className="p-1.5 text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#AA0000] cursor-pointer"
                     >
@@ -616,6 +662,7 @@ export const AdminWebsiteContentEditor: React.FC = () => {
   const [footerText, setFooterText] = useState(homeContent.footerText);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   useEffect(() => {
     setHeadline(homeContent.headline);
@@ -629,6 +676,7 @@ export const AdminWebsiteContentEditor: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCopyError(null);
     setSaving(true);
     try {
       await saveSiteContent('home', {
@@ -646,6 +694,8 @@ export const AdminWebsiteContentEditor: React.FC = () => {
       });
       setSavedToast(true);
       window.setTimeout(() => setSavedToast(false), 2500);
+    } catch (err) {
+      setCopyError(err instanceof Error ? err.message : 'Unable to save website content.');
     } finally {
       setSaving(false);
     }
@@ -671,6 +721,15 @@ export const AdminWebsiteContentEditor: React.FC = () => {
           <span>{saving ? 'Saving...' : savedToast ? 'Saved' : 'Save Copy'}</span>
         </button>
       </div>
+
+      {copyError && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+        >
+          {copyError}
+        </div>
+      )}
 
       <div className={`${cardClass} space-y-5`}>
         <div>
@@ -762,6 +821,7 @@ export const AdminSettingsEditor: React.FC = () => {
   const [seoDescription, setSeoDescription] = useState(settingsContent.seoDescription);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [logoPickerOpen, setLogoPickerOpen] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [logoProgress, setLogoProgress] = useState(0);
@@ -800,16 +860,18 @@ export const AdminSettingsEditor: React.FC = () => {
       setLogoError(
         err instanceof Error
           ? err.message
-          : 'Logo upload failed. Ensure Firebase Storage is enabled or paste an image URL below.'
+          : 'Logo upload failed. Please try again or paste an image URL below.'
       );
     } finally {
       setUploadingLogo(false);
+      setLogoProgress(0);
       e.target.value = '';
     }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSettingsError(null);
     setSaving(true);
     try {
       await saveSiteContent('settings', {
@@ -823,6 +885,8 @@ export const AdminSettingsEditor: React.FC = () => {
       });
       setSavedToast(true);
       window.setTimeout(() => setSavedToast(false), 2500);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Unable to save studio settings.');
     } finally {
       setSaving(false);
     }
@@ -849,6 +913,15 @@ export const AdminSettingsEditor: React.FC = () => {
             <span>{saving ? 'Saving...' : savedToast ? 'Saved' : 'Save Settings'}</span>
           </button>
         </div>
+
+        {settingsError && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+          >
+            {settingsError}
+          </div>
+        )}
 
         {/* Brand Logo & Lockup Card */}
         <section className={`${cardClass} space-y-5`}>
@@ -984,19 +1057,19 @@ export const AdminSettingsEditor: React.FC = () => {
           <div className="p-3.5 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/15 dark:border-white/10 rounded-xl">
             <p className="text-[#5E4A4A] dark:text-[#B8A6A6]">Firebase Project ID</p>
             <p className="font-mono-tabular text-[#170000] dark:text-[#F7F2F2] mt-1">
-              {FIREBASE_PROJECT_ID}
+              {FIREBASE_PROJECT_ID || 'Not configured'}
             </p>
           </div>
           <div className="p-3.5 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/15 dark:border-white/10 rounded-xl">
             <p className="text-[#5E4A4A] dark:text-[#B8A6A6]">Firestore Database ID</p>
             <p className="font-mono-tabular text-[#170000] dark:text-[#F7F2F2] mt-1">
-              {FIRESTORE_DATABASE_ID}
+              {FIREBASE_PROJECT_ID ? FIRESTORE_DATABASE_ID : 'Not configured'}
             </p>
           </div>
           <div className="p-3.5 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/15 dark:border-white/10 rounded-xl">
-            <p className="text-[#5E4A4A] dark:text-[#B8A6A6]">Storage Bucket</p>
+            <p className="text-[#5E4A4A] dark:text-[#B8A6A6]">Media Storage (Cloudinary)</p>
             <p className="font-mono-tabular text-[#170000] dark:text-[#F7F2F2] mt-1">
-              {STORAGE_BUCKET}
+              {isCloudinaryConfigured ? CLOUDINARY_CLOUD_NAME : 'Not connected (URL paste active)'}
             </p>
           </div>
           <div className="p-3.5 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/15 dark:border-white/10 rounded-xl">
@@ -1007,8 +1080,9 @@ export const AdminSettingsEditor: React.FC = () => {
           </div>
         </div>
         <p className="text-xs text-[#5E4A4A] dark:text-[#B8A6A6] leading-relaxed">
-          To enable image uploads in Media Library on a fresh Firebase project, ensure Firebase Storage is enabled in the Firebase Console and deploy{' '}
-          <code className="text-[#170000] dark:text-[#F7F2F2]">storage.rules</code>. Once deployed, adding projects, updating your brand logo, and editing copy never requires rebuilding or redeploying your site.
+          Image uploads in Studio Admin save directly to Cloudinary via{' '}
+          <code className="text-[#170000] dark:text-[#F7F2F2]">VITE_CLOUDINARY_CLOUD_NAME</code> and an unsigned{' '}
+          <code className="text-[#170000] dark:text-[#F7F2F2]">VITE_CLOUDINARY_UPLOAD_PRESET</code>, while projects, copy, and media links sync live without rebuilding or redeploying your site.
         </p>
       </section>
 

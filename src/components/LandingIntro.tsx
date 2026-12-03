@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { BrandMark } from './BrandMark';
@@ -18,38 +18,57 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
 
   const [darkError, setDarkError] = useState(false);
   const [lightError, setLightError] = useState(false);
+  const [hasThemeToggled, setHasThemeToggled] = useState(false);
 
-  const hasMountedRef = useRef(false);
+  const initialDarkRef = useRef(isDark);
   const darkVideoRef = useRef<HTMLVideoElement | null>(null);
   const lightVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  // Play only the active theme video and pause the hidden video after fade-out
-  useEffect(() => {
-    const activeVideo = isDark ? darkVideoRef.current : lightVideoRef.current;
-    const inactiveVideo = isDark ? lightVideoRef.current : darkVideoRef.current;
-
-    if (activeVideo && activeVideo.paused) {
-      activeVideo.play().catch(() => {
+  const triggerPlay = useCallback((videoEl: HTMLVideoElement | null) => {
+    if (!videoEl || !videoEl.paused) return;
+    const playPromise = videoEl.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
         // Ignore autoplay promise rejections if browser blocks playback momentarily
       });
     }
+  }, []);
+
+  // Track theme switches after initial render so startup has zero transition delay
+  useEffect(() => {
+    if (isDark !== initialDarkRef.current) {
+      setHasThemeToggled(true);
+    }
+  }, [isDark]);
+
+  // Start playback synchronously on mount/theme switch with zero startup pause
+  useLayoutEffect(() => {
+    const activeVideo = isDark ? darkVideoRef.current : lightVideoRef.current;
+    const inactiveVideo = isDark ? lightVideoRef.current : darkVideoRef.current;
+
+    triggerPlay(activeVideo);
 
     if (!inactiveVideo) return;
 
-    if (!hasMountedRef.current) {
-      hasMountedRef.current = true;
+    if (!hasThemeToggled) {
       inactiveVideo.pause();
       return;
     }
 
     const pauseTimer = window.setTimeout(() => {
       inactiveVideo.pause();
-    }, 220);
+    }, 180);
 
     return () => window.clearTimeout(pauseTimer);
-  }, [isDark]);
+  }, [isDark, hasThemeToggled, triggerPlay]);
 
   const activeHasError = isDark ? darkError : lightError;
+  const activeTransition = hasThemeToggled
+    ? 'opacity-100 visible transition-opacity duration-200 ease-out'
+    : 'opacity-100 visible';
+  const inactiveTransition = hasThemeToggled
+    ? 'opacity-0 invisible transition-[opacity,visibility] duration-150 ease-out'
+    : 'opacity-0 invisible';
 
   return (
     <section
@@ -61,9 +80,9 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 -z-10"
       >
-        {/* Dark Mode ambient halo (preserved untouched) */}
+        {/* Dark Mode ambient halo */}
         <div
-          className="absolute inset-0 opacity-0 dark:opacity-100 transition-opacity duration-300 ease-out"
+          className="absolute inset-0 opacity-0 dark:opacity-100"
           style={{
             background:
               'radial-gradient(ellipse 74% 66% at 50% 48%, rgba(170, 0, 0, 0.2) 0%, rgba(105, 0, 0, 0.14) 36%, rgba(23, 0, 0, 0.5) 68%, rgba(13, 0, 0, 0) 94%)',
@@ -71,7 +90,7 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
         />
         {/* Light Mode soft off-white & neutral ambient aura matching the Light hero video */}
         <div
-          className="absolute inset-0 opacity-100 dark:opacity-0 transition-opacity duration-300 ease-out"
+          className="absolute inset-0 opacity-100 dark:opacity-0"
           style={{
             background:
               'radial-gradient(ellipse 72% 64% at 50% 48%, rgba(235, 232, 226, 0.45) 0%, rgba(245, 241, 238, 0.25) 45%, rgba(250, 246, 246, 0) 80%)',
@@ -84,12 +103,12 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
         <BrandMark size="sm" />
       </div>
 
-      {/* Borderless Non-Interactive 16:9 Video Stage with Theme-Exclusive Assets & Blending */}
+      {/* Borderless Non-Interactive 16:9 Video Stage with Theme-Exclusive Assets & Instant Playback */}
       <div className="relative flex-1 w-full max-w-6xl mx-auto flex items-center justify-center">
         <div className="relative w-full aspect-video max-h-[75dvh]">
           {/* Feathered Video Layer preserving original 16:9 proportions, quality, and theme exclusivity */}
           <div className="relative w-full h-full hero-video-feather-mask">
-            {/* Dark Mode Exclusive Hero Video (preserved untouched) */}
+            {/* Dark Mode Exclusive Hero Video */}
             {!darkError && (
               <video
                 ref={darkVideoRef}
@@ -98,15 +117,15 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
                 loop
                 muted
                 playsInline
-                preload="auto"
+                preload={isDark || hasThemeToggled ? 'auto' : 'none'}
+                onLoadedData={() => isDark && triggerPlay(darkVideoRef.current)}
+                onCanPlay={() => isDark && triggerPlay(darkVideoRef.current)}
                 aria-hidden="true"
                 tabIndex={-1}
                 disablePictureInPicture
                 onError={() => setDarkError(true)}
                 className={`absolute inset-0 w-full h-full object-contain pointer-events-none select-none block ${
-                  isDark
-                    ? 'opacity-100 visible transition-[opacity,visibility] duration-500 delay-75 ease-out'
-                    : 'opacity-0 invisible transition-[opacity,visibility] duration-200 ease-out'
+                  isDark ? activeTransition : inactiveTransition
                 }`}
               />
             )}
@@ -120,15 +139,15 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
                 loop
                 muted
                 playsInline
-                preload="auto"
+                preload={!isDark || hasThemeToggled ? 'auto' : 'none'}
+                onLoadedData={() => !isDark && triggerPlay(lightVideoRef.current)}
+                onCanPlay={() => !isDark && triggerPlay(lightVideoRef.current)}
                 aria-hidden="true"
                 tabIndex={-1}
                 disablePictureInPicture
                 onError={() => setLightError(true)}
                 className={`absolute inset-0 w-full h-full object-contain pointer-events-none select-none block ${
-                  !isDark
-                    ? 'opacity-100 visible transition-[opacity,visibility] duration-500 delay-75 ease-out'
-                    : 'opacity-0 invisible transition-[opacity,visibility] duration-200 ease-out'
+                  !isDark ? activeTransition : inactiveTransition
                 }`}
               />
             )}
@@ -146,7 +165,7 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
           {/* Dark Mode Adaptive Edge-Fading Overlays (#0D0000 / #170000 / #690000) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-4 opacity-0 dark:opacity-100 transition-opacity duration-300 ease-out"
+            className="pointer-events-none absolute -inset-4 opacity-0 dark:opacity-100"
           >
             {/* Radial vignette blending outer video halo into deep near-black crimson */}
             <div
@@ -166,7 +185,7 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
           {/* Light Mode Adaptive Edge-Fading Overlays (Off-white studio blend into #FAF6F6) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-4 opacity-100 dark:opacity-0 transition-opacity duration-300 ease-out"
+            className="pointer-events-none absolute -inset-4 opacity-100 dark:opacity-0"
           >
             {/* Subtle neutral off-white bridge connecting video studio tone (#ECEAE4) with alabaster canvas */}
             <div

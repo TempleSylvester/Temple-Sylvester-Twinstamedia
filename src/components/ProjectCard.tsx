@@ -7,9 +7,14 @@ import { ProjectItem } from '../types/portfolio';
 interface ProjectCardProps {
   project: ProjectItem;
   featuredSpan?: boolean;
+  className?: string;
 }
 
-export const ProjectCard: React.FC<ProjectCardProps> = ({ project, featuredSpan = false }) => {
+export const ProjectCard: React.FC<ProjectCardProps> = ({
+  project,
+  featuredSpan = false,
+  className = '',
+}) => {
   const [imgFailed, setImgFailed] = useState(false);
   const safeCoverUrl = sanitizeImageUrl(project.coverImageUrl);
 
@@ -18,7 +23,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, featuredSpan 
       to={`/projects/${project.slug}`}
       className={`group block bg-white dark:bg-[#170000] border border-[#690000]/15 dark:border-[#AA0000]/25 hover:border-[#AA0000] dark:hover:border-[#AA0000] rounded-2xl overflow-hidden shadow-sm dark:shadow-none transition-colors duration-200 ${
         featuredSpan ? 'lg:col-span-2' : ''
-      }`}
+      } ${className}`}
     >
       <div
         className={`relative overflow-hidden bg-[#F3EAEA] dark:bg-[#240202] ${

@@ -1,16 +1,13 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // Media uploads are routed through Cloudinary; disallow direct client writes/deletes here.
     match /portfolio/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email == 'templesylvester4all@gmail.com'
-        && request.resource.size <= 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/(jpeg|png|webp|gif|avif)');
-      allow delete: if request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email == 'templesylvester4all@gmail.com';
+      allow write, delete: if false;
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
     }
   }
 }

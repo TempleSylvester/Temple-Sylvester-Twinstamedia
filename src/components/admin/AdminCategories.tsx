@@ -12,6 +12,7 @@ export const AdminCategories: React.FC = () => {
   const [description, setDescription] = useState('');
   const [sortOrder, setSortOrder] = useState(1);
   const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const openNew = () => {
@@ -39,6 +40,7 @@ export const AdminCategories: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || !name.trim()) return;
+    setErrorMsg(null);
     setSaving(true);
     try {
       const resolvedSlug = (slug || name)
@@ -54,6 +56,8 @@ export const AdminCategories: React.FC = () => {
         sortOrder,
       });
       setEditing(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save category.');
     } finally {
       setSaving(false);
     }
@@ -62,12 +66,17 @@ export const AdminCategories: React.FC = () => {
   const moveOrder = async (idx: number, dir: -1 | 1) => {
     const targetIdx = idx + dir;
     if (targetIdx < 0 || targetIdx >= categories.length) return;
+    setErrorMsg(null);
     const current = categories[idx];
     const swap = categories[targetIdx];
-    await Promise.all([
-      saveCategory({ ...current, sortOrder: swap.sortOrder }),
-      saveCategory({ ...swap, sortOrder: current.sortOrder }),
-    ]);
+    try {
+      await Promise.all([
+        saveCategory({ ...current, sortOrder: swap.sortOrder }),
+        saveCategory({ ...swap, sortOrder: current.sortOrder }),
+      ]);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to reorder categories.');
+    }
   };
 
   return (
@@ -91,6 +100,15 @@ export const AdminCategories: React.FC = () => {
           <span>Add Category</span>
         </button>
       </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+        >
+          {errorMsg}
+        </div>
+      )}
 
       {editing && (
         <form
@@ -236,7 +254,17 @@ export const AdminCategories: React.FC = () => {
                 <div className="flex items-center gap-1.5 ml-2">
                   <button
                     type="button"
-                    onClick={() => deleteCategory(cat.id).then(() => setConfirmDeleteId(null))}
+                    onClick={async () => {
+                      setErrorMsg(null);
+                      try {
+                        await deleteCategory(cat.id);
+                        setConfirmDeleteId(null);
+                      } catch (err) {
+                        setErrorMsg(
+                          err instanceof Error ? err.message : 'Unable to delete category.'
+                        );
+                      }
+                    }}
                     className="px-2.5 py-1 bg-[#AA0000] text-white text-xs rounded cursor-pointer"
                   >
                     Delete

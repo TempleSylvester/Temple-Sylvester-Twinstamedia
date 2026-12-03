@@ -1,8 +1,6 @@
 import React, { useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
-import gsap from 'gsap';
-import { ScrollToPlugin } from 'gsap/ScrollToPlugin';
 import { LandingIntro } from '../components/LandingIntro';
 import { NavigationHub } from '../components/NavigationHub';
 import { ProjectCard } from '../components/ProjectCard';
@@ -10,15 +8,13 @@ import { SeoHead } from '../components/SeoHead';
 import { TestimonialsCarousel } from '../components/TestimonialsCarousel';
 import { usePortfolio } from '../context/PortfolioContext';
 
-gsap.registerPlugin(ScrollToPlugin);
-
 export const HomePage: React.FC = () => {
   const { featuredProjects, publishedProjects } = usePortfolio();
 
   const showcaseProjects =
     featuredProjects.length > 0 ? featuredProjects.slice(0, 3) : publishedProjects.slice(0, 3);
 
-  const handleEnterPortfolio = useCallback(() => {
+  const handleEnterPortfolio = useCallback(async () => {
     const target = document.getElementById('navigation-hub');
     if (!target) return;
 
@@ -28,8 +24,13 @@ export const HomePage: React.FC = () => {
       return;
     }
 
+    const [{ default: gsap }, { ScrollToPlugin }] = await Promise.all([
+      import('gsap'),
+      import('gsap/ScrollToPlugin'),
+    ]);
+    gsap.registerPlugin(ScrollToPlugin);
     gsap.to(window, {
-      duration: 1.05,
+      duration: 0.9,
       scrollTo: { y: target, offsetY: 64 },
       ease: 'power3.inOut',
     });
@@ -65,12 +66,22 @@ export const HomePage: React.FC = () => {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div
+            className={`grid gap-6 ${
+              showcaseProjects.length === 1
+                ? 'grid-cols-1 max-w-2xl'
+                : showcaseProjects.length === 2
+                ? 'grid-cols-1 md:grid-cols-2'
+                : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+            }`}
+          >
             {showcaseProjects.map((project, index) => (
               <ProjectCard
                 key={project.id}
                 project={project}
-                featuredSpan={index === 0 && showcaseProjects.length === 3}
+                className={
+                  index === 0 && showcaseProjects.length === 3 ? 'md:col-span-2 lg:col-span-1' : ''
+                }
               />
             ))}
           </div>

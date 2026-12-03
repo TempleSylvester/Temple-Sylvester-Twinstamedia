@@ -14,6 +14,18 @@ service cloud.firestore {
       return id is string && id.size() >= 3 && id.size() <= 160 && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
     }
 
+    function hasNoScript(val) {
+      return val is string
+        && !val.lower().matches('.*<\\s*/?\\s*(script|iframe|object|embed|svg|style)[^>]*>.*')
+        && !val.lower().matches('.*(javascript:|vbscript:|data:text/html|onerror\\s*=|onload\\s*=|onclick\\s*=|onfocus\\s*=|onmouseover\\s*=).*');
+    }
+
+    function isSafeUrl(u) {
+      return u is string
+        && hasNoScript(u)
+        && (u == '' || u.matches('^https?://[^\\s]+$') || u.matches('^/[^/].*$'));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -68,25 +80,25 @@ service cloud.firestore {
         'colorPalette', 'coverImageUrl', 'galleryItems', 'performanceMetrics', 'status', 'featured',
         'sortOrder', 'createdAt', 'updatedAt'
       ])
-      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160 && hasNoScript(data.title)
       && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 160 && data.slug.matches('^[a-z0-9\\-]+$')
-      && (!('client' in data) || (data.client is string && data.client.size() <= 120))
+      && (!('client' in data) || (data.client is string && data.client.size() <= 120 && hasNoScript(data.client)))
       && isValidId(data.categoryId)
-      && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 120
-      && data.year is string && data.year.size() >= 1 && data.year.size() <= 20
-      && data.shortDescription is string && data.shortDescription.size() >= 1 && data.shortDescription.size() <= 400
-      && (!('overview' in data) || (data.overview is string && data.overview.size() <= 3000))
-      && (!('objectives' in data) || (data.objectives is string && data.objectives.size() <= 2500))
-      && (!('creativeDirection' in data) || (data.creativeDirection is string && data.creativeDirection.size() <= 2500))
-      && (!('designStrategy' in data) || (data.designStrategy is string && data.designStrategy.size() <= 2500))
-      && (!('logoNotes' in data) || (data.logoNotes is string && data.logoNotes.size() <= 1500))
-      && (!('typographyNotes' in data) || (data.typographyNotes is string && data.typographyNotes.size() <= 1500))
-      && (!('brandApplications' in data) || (data.brandApplications is string && data.brandApplications.size() <= 2000))
-      && (!('coverImageUrl' in data) || (data.coverImageUrl is string && data.coverImageUrl.size() <= 2000))
+      && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 120 && hasNoScript(data.categoryName)
+      && data.year is string && data.year.size() >= 1 && data.year.size() <= 20 && hasNoScript(data.year)
+      && data.shortDescription is string && data.shortDescription.size() >= 1 && data.shortDescription.size() <= 400 && hasNoScript(data.shortDescription)
+      && (!('overview' in data) || (data.overview is string && data.overview.size() <= 3000 && hasNoScript(data.overview)))
+      && (!('objectives' in data) || (data.objectives is string && data.objectives.size() <= 2500 && hasNoScript(data.objectives)))
+      && (!('creativeDirection' in data) || (data.creativeDirection is string && data.creativeDirection.size() <= 2500 && hasNoScript(data.creativeDirection)))
+      && (!('designStrategy' in data) || (data.designStrategy is string && data.designStrategy.size() <= 2500 && hasNoScript(data.designStrategy)))
+      && (!('logoNotes' in data) || (data.logoNotes is string && data.logoNotes.size() <= 1500 && hasNoScript(data.logoNotes)))
+      && (!('typographyNotes' in data) || (data.typographyNotes is string && data.typographyNotes.size() <= 1500 && hasNoScript(data.typographyNotes)))
+      && (!('brandApplications' in data) || (data.brandApplications is string && data.brandApplications.size() <= 2000 && hasNoScript(data.brandApplications)))
+      && (!('coverImageUrl' in data) || (data.coverImageUrl is string && data.coverImageUrl.size() <= 2000 && isSafeUrl(data.coverImageUrl)))
       && (!('colorPalette' in data) || (
         data.colorPalette is list
         && data.colorPalette.size() <= 8
-        && (data.colorPalette.size() == 0 || (data.colorPalette[0] is string && data.colorPalette[0].size() <= 60))
+        && (data.colorPalette.size() == 0 || (data.colorPalette[0] is string && data.colorPalette[0].size() <= 60 && hasNoScript(data.colorPalette[0])))
       ))
       && (!('galleryItems' in data) || (
         data.galleryItems is list
@@ -95,8 +107,8 @@ service cloud.firestore {
           data.galleryItems[0] is map
           && data.galleryItems[0].keys().hasAll(['url'])
           && data.galleryItems[0].keys().hasOnly(['url', 'caption'])
-          && data.galleryItems[0].url is string && data.galleryItems[0].url.size() <= 2000
-          && (!('caption' in data.galleryItems[0]) || (data.galleryItems[0].caption is string && data.galleryItems[0].caption.size() <= 300))
+          && data.galleryItems[0].url is string && data.galleryItems[0].url.size() <= 2000 && isSafeUrl(data.galleryItems[0].url)
+          && (!('caption' in data.galleryItems[0]) || (data.galleryItems[0].caption is string && data.galleryItems[0].caption.size() <= 300 && hasNoScript(data.galleryItems[0].caption)))
         ))
       ))
       && (!('performanceMetrics' in data) || (
@@ -121,9 +133,9 @@ service cloud.firestore {
     function isValidCategory(data) {
       return data.keys().hasAll(['name', 'slug', 'sortOrder', 'updatedAt'])
       && data.keys().hasOnly(['name', 'slug', 'description', 'sortOrder', 'updatedAt'])
-      && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 80 && hasNoScript(data.name)
       && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
-      && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+      && (!('description' in data) || (data.description is string && data.description.size() <= 300 && hasNoScript(data.description)))
       && data.sortOrder is number
       && data.updatedAt is timestamp;
     }
@@ -131,10 +143,10 @@ service cloud.firestore {
     function isValidService(data) {
       return data.keys().hasAll(['title', 'description', 'sortOrder', 'visible', 'updatedAt'])
       && data.keys().hasOnly(['title', 'description', 'imageUrl', 'iconName', 'sortOrder', 'visible', 'updatedAt'])
-      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-      && data.description is string && data.description.size() >= 1 && data.description.size() <= 1200
-      && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 2000))
-      && (!('iconName' in data) || (data.iconName is string && data.iconName.size() <= 60))
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120 && hasNoScript(data.title)
+      && data.description is string && data.description.size() >= 1 && data.description.size() <= 1200 && hasNoScript(data.description)
+      && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 2000 && isSafeUrl(data.imageUrl)))
+      && (!('iconName' in data) || (data.iconName is string && data.iconName.size() <= 60 && hasNoScript(data.iconName)))
       && data.sortOrder is number
       && data.visible is bool
       && data.updatedAt is timestamp;
@@ -143,11 +155,11 @@ service cloud.firestore {
     function isValidTestimonial(data) {
       return data.keys().hasAll(['quote', 'authorName', 'authorRole', 'sortOrder', 'visible', 'updatedAt'])
       && data.keys().hasOnly(['quote', 'authorName', 'authorRole', 'company', 'projectTitle', 'sortOrder', 'visible', 'updatedAt'])
-      && data.quote is string && data.quote.size() >= 10 && data.quote.size() <= 600
-      && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
-      && data.authorRole is string && data.authorRole.size() >= 1 && data.authorRole.size() <= 120
-      && (!('company' in data) || (data.company is string && data.company.size() <= 120))
-      && (!('projectTitle' in data) || (data.projectTitle is string && data.projectTitle.size() <= 120))
+      && data.quote is string && data.quote.size() >= 10 && data.quote.size() <= 600 && hasNoScript(data.quote)
+      && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 && hasNoScript(data.authorName)
+      && data.authorRole is string && data.authorRole.size() >= 1 && data.authorRole.size() <= 120 && hasNoScript(data.authorRole)
+      && (!('company' in data) || (data.company is string && data.company.size() <= 120 && hasNoScript(data.company)))
+      && (!('projectTitle' in data) || (data.projectTitle is string && data.projectTitle.size() <= 120 && hasNoScript(data.projectTitle)))
       && data.sortOrder is number
       && data.visible is bool
       && data.updatedAt is timestamp;
@@ -172,80 +184,80 @@ service cloud.firestore {
         'contactSeoTitle', 'contactSeoDescription',
         'updatedAt'
       ])
-      && (!('brandName' in data) || (data.brandName is string && data.brandName.size() <= 80))
-      && (!('studioName' in data) || (data.studioName is string && data.studioName.size() <= 80))
-      && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 2000))
-      && (!('headline' in data) || (data.headline is string && data.headline.size() <= 240))
-      && (!('introduction' in data) || (data.introduction is string && data.introduction.size() <= 1200))
-      && (!('navSelectedDesc' in data) || (data.navSelectedDesc is string && data.navSelectedDesc.size() <= 160))
-      && (!('navServicesDesc' in data) || (data.navServicesDesc is string && data.navServicesDesc.size() <= 160))
-      && (!('navAboutDesc' in data) || (data.navAboutDesc is string && data.navAboutDesc.size() <= 160))
-      && (!('navContactDesc' in data) || (data.navContactDesc is string && data.navContactDesc.size() <= 160))
-      && (!('footerText' in data) || (data.footerText is string && data.footerText.size() <= 300))
-      && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 120))
-      && (!('roleTitle' in data) || (data.roleTitle is string && data.roleTitle.size() <= 140))
-      && (!('profilePhotoUrl' in data) || (data.profilePhotoUrl is string && data.profilePhotoUrl.size() <= 2000))
-      && (!('aboutIntro' in data) || (data.aboutIntro is string && data.aboutIntro.size() <= 600))
-      && (!('biography' in data) || (data.biography is string && data.biography.size() <= 4000))
-      && (!('philosophy' in data) || (data.philosophy is string && data.philosophy.size() <= 2000))
+      && (!('brandName' in data) || (data.brandName is string && data.brandName.size() <= 80 && hasNoScript(data.brandName)))
+      && (!('studioName' in data) || (data.studioName is string && data.studioName.size() <= 80 && hasNoScript(data.studioName)))
+      && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 2000 && isSafeUrl(data.logoUrl)))
+      && (!('headline' in data) || (data.headline is string && data.headline.size() <= 240 && hasNoScript(data.headline)))
+      && (!('introduction' in data) || (data.introduction is string && data.introduction.size() <= 1200 && hasNoScript(data.introduction)))
+      && (!('navSelectedDesc' in data) || (data.navSelectedDesc is string && data.navSelectedDesc.size() <= 160 && hasNoScript(data.navSelectedDesc)))
+      && (!('navServicesDesc' in data) || (data.navServicesDesc is string && data.navServicesDesc.size() <= 160 && hasNoScript(data.navServicesDesc)))
+      && (!('navAboutDesc' in data) || (data.navAboutDesc is string && data.navAboutDesc.size() <= 160 && hasNoScript(data.navAboutDesc)))
+      && (!('navContactDesc' in data) || (data.navContactDesc is string && data.navContactDesc.size() <= 160 && hasNoScript(data.navContactDesc)))
+      && (!('footerText' in data) || (data.footerText is string && data.footerText.size() <= 300 && hasNoScript(data.footerText)))
+      && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 120 && hasNoScript(data.fullName)))
+      && (!('roleTitle' in data) || (data.roleTitle is string && data.roleTitle.size() <= 140 && hasNoScript(data.roleTitle)))
+      && (!('profilePhotoUrl' in data) || (data.profilePhotoUrl is string && data.profilePhotoUrl.size() <= 2000 && isSafeUrl(data.profilePhotoUrl)))
+      && (!('aboutIntro' in data) || (data.aboutIntro is string && data.aboutIntro.size() <= 600 && hasNoScript(data.aboutIntro)))
+      && (!('biography' in data) || (data.biography is string && data.biography.size() <= 4000 && hasNoScript(data.biography)))
+      && (!('philosophy' in data) || (data.philosophy is string && data.philosophy.size() <= 2000 && hasNoScript(data.philosophy)))
       && (!('experience' in data) || (
         data.experience is list && data.experience.size() <= 12
-        && (data.experience.size() == 0 || (data.experience[0] is string && data.experience[0].size() <= 240))
+        && (data.experience.size() == 0 || (data.experience[0] is string && data.experience[0].size() <= 240 && hasNoScript(data.experience[0])))
       ))
       && (!('skills' in data) || (
         data.skills is list && data.skills.size() <= 24
-        && (data.skills.size() == 0 || (data.skills[0] is string && data.skills[0].size() <= 80))
+        && (data.skills.size() == 0 || (data.skills[0] is string && data.skills[0].size() <= 80 && hasNoScript(data.skills[0])))
       ))
       && (!('tools' in data) || (
         data.tools is list && data.tools.size() <= 24
-        && (data.tools.size() == 0 || (data.tools[0] is string && data.tools[0].size() <= 80))
+        && (data.tools.size() == 0 || (data.tools[0] is string && data.tools[0].size() <= 80 && hasNoScript(data.tools[0])))
       ))
-      && (!('location' in data) || (data.location is string && data.location.size() <= 120))
-      && (!('availability' in data) || (data.availability is string && data.availability.size() <= 160))
-      && (!('email' in data) || (data.email is string && data.email.size() <= 160))
-      && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 120))
-      && (!('linkedin' in data) || (data.linkedin is string && data.linkedin.size() <= 300))
-      && (!('behance' in data) || (data.behance is string && data.behance.size() <= 300))
-      && (!('instagram' in data) || (data.instagram is string && data.instagram.size() <= 300))
+      && (!('location' in data) || (data.location is string && data.location.size() <= 120 && hasNoScript(data.location)))
+      && (!('availability' in data) || (data.availability is string && data.availability.size() <= 160 && hasNoScript(data.availability)))
+      && (!('email' in data) || (data.email is string && data.email.size() <= 160 && hasNoScript(data.email)))
+      && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 120 && hasNoScript(data.whatsapp)))
+      && (!('linkedin' in data) || (data.linkedin is string && data.linkedin.size() <= 300 && isSafeUrl(data.linkedin)))
+      && (!('behance' in data) || (data.behance is string && data.behance.size() <= 300 && isSafeUrl(data.behance)))
+      && (!('instagram' in data) || (data.instagram is string && data.instagram.size() <= 300 && isSafeUrl(data.instagram)))
       && (!('otherLinks' in data) || (
         data.otherLinks is list && data.otherLinks.size() <= 8
         && (data.otherLinks.size() == 0 || (
           data.otherLinks[0] is map
           && data.otherLinks[0].keys().hasAll(['label', 'url'])
           && data.otherLinks[0].keys().hasOnly(['label', 'url'])
-          && data.otherLinks[0].label is string && data.otherLinks[0].label.size() <= 60
-          && data.otherLinks[0].url is string && data.otherLinks[0].url.size() <= 300
+          && data.otherLinks[0].label is string && data.otherLinks[0].label.size() <= 60 && hasNoScript(data.otherLinks[0].label)
+          && data.otherLinks[0].url is string && data.otherLinks[0].url.size() <= 300 && isSafeUrl(data.otherLinks[0].url)
         ))
       ))
-      && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 120))
-      && (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 300))
-      && (!('seoKeywords' in data) || (data.seoKeywords is string && data.seoKeywords.size() <= 300))
-      && (!('ogImage' in data) || (data.ogImage is string && data.ogImage.size() <= 2000))
-      && (!('ogSiteName' in data) || (data.ogSiteName is string && data.ogSiteName.size() <= 120))
+      && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 120 && hasNoScript(data.seoTitle)))
+      && (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 300 && hasNoScript(data.seoDescription)))
+      && (!('seoKeywords' in data) || (data.seoKeywords is string && data.seoKeywords.size() <= 300 && hasNoScript(data.seoKeywords)))
+      && (!('ogImage' in data) || (data.ogImage is string && data.ogImage.size() <= 2000 && isSafeUrl(data.ogImage)))
+      && (!('ogSiteName' in data) || (data.ogSiteName is string && data.ogSiteName.size() <= 120 && hasNoScript(data.ogSiteName)))
       && (!('twitterCard' in data) || (data.twitterCard in ['summary_large_image', 'summary']))
-      && (!('googleSiteVerification' in data) || (data.googleSiteVerification is string && data.googleSiteVerification.size() <= 128))
-      && (!('bingSiteVerification' in data) || (data.bingSiteVerification is string && data.bingSiteVerification.size() <= 128))
-      && (!('gaMeasurementId' in data) || (data.gaMeasurementId is string && data.gaMeasurementId.size() <= 32))
-      && (!('projectsSeoTitle' in data) || (data.projectsSeoTitle is string && data.projectsSeoTitle.size() <= 120))
-      && (!('projectsSeoDescription' in data) || (data.projectsSeoDescription is string && data.projectsSeoDescription.size() <= 300))
-      && (!('servicesSeoTitle' in data) || (data.servicesSeoTitle is string && data.servicesSeoTitle.size() <= 120))
-      && (!('servicesSeoDescription' in data) || (data.servicesSeoDescription is string && data.servicesSeoDescription.size() <= 300))
-      && (!('aboutSeoTitle' in data) || (data.aboutSeoTitle is string && data.aboutSeoTitle.size() <= 120))
-      && (!('aboutSeoDescription' in data) || (data.aboutSeoDescription is string && data.aboutSeoDescription.size() <= 300))
-      && (!('contactSeoTitle' in data) || (data.contactSeoTitle is string && data.contactSeoTitle.size() <= 120))
-      && (!('contactSeoDescription' in data) || (data.contactSeoDescription is string && data.contactSeoDescription.size() <= 300));
+      && (!('googleSiteVerification' in data) || (data.googleSiteVerification is string && data.googleSiteVerification.size() <= 128 && hasNoScript(data.googleSiteVerification)))
+      && (!('bingSiteVerification' in data) || (data.bingSiteVerification is string && data.bingSiteVerification.size() <= 128 && hasNoScript(data.bingSiteVerification)))
+      && (!('gaMeasurementId' in data) || (data.gaMeasurementId is string && data.gaMeasurementId.size() <= 32 && hasNoScript(data.gaMeasurementId)))
+      && (!('projectsSeoTitle' in data) || (data.projectsSeoTitle is string && data.projectsSeoTitle.size() <= 120 && hasNoScript(data.projectsSeoTitle)))
+      && (!('projectsSeoDescription' in data) || (data.projectsSeoDescription is string && data.projectsSeoDescription.size() <= 300 && hasNoScript(data.projectsSeoDescription)))
+      && (!('servicesSeoTitle' in data) || (data.servicesSeoTitle is string && data.servicesSeoTitle.size() <= 120 && hasNoScript(data.servicesSeoTitle)))
+      && (!('servicesSeoDescription' in data) || (data.servicesSeoDescription is string && data.servicesSeoDescription.size() <= 300 && hasNoScript(data.servicesSeoDescription)))
+      && (!('aboutSeoTitle' in data) || (data.aboutSeoTitle is string && data.aboutSeoTitle.size() <= 120 && hasNoScript(data.aboutSeoTitle)))
+      && (!('aboutSeoDescription' in data) || (data.aboutSeoDescription is string && data.aboutSeoDescription.size() <= 300 && hasNoScript(data.aboutSeoDescription)))
+      && (!('contactSeoTitle' in data) || (data.contactSeoTitle is string && data.contactSeoTitle.size() <= 120 && hasNoScript(data.contactSeoTitle)))
+      && (!('contactSeoDescription' in data) || (data.contactSeoDescription is string && data.contactSeoDescription.size() <= 300 && hasNoScript(data.contactSeoDescription)));
     }
 
     function isValidMediaAsset(data) {
       return data.keys().hasAll(['name', 'url', 'mimeType', 'sizeBytes', 'uploadedBy', 'createdAt'])
       && data.keys().hasOnly(['name', 'url', 'storagePath', 'mimeType', 'sizeBytes', 'alt', 'folder', 'uploadedBy', 'createdAt'])
-      && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
-      && data.url is string && data.url.size() >= 1 && data.url.size() <= 2000
-      && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500))
-      && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100
-      && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 10485760
-      && (!('alt' in data) || (data.alt is string && data.alt.size() <= 300))
-      && (!('folder' in data) || (data.folder is string && data.folder.size() <= 80))
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 180 && hasNoScript(data.name)
+      && data.url is string && data.url.size() >= 1 && data.url.size() <= 2000 && isSafeUrl(data.url)
+      && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500 && hasNoScript(data.storagePath)))
+      && data.mimeType is string && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']
+      && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 10485760
+      && (!('alt' in data) || (data.alt is string && data.alt.size() <= 300 && hasNoScript(data.alt)))
+      && (!('folder' in data) || (data.folder is string && data.folder.size() <= 80 && hasNoScript(data.folder)))
       && data.uploadedBy is string && data.uploadedBy == request.auth.uid
       && data.createdAt is timestamp;
     }
@@ -253,11 +265,11 @@ service cloud.firestore {
     function isValidEnquiry(data) {
       return data.keys().hasAll(['name', 'email', 'projectType', 'budgetRange', 'description', 'status', 'createdAt'])
       && data.keys().hasOnly(['name', 'email', 'projectType', 'budgetRange', 'description', 'status', 'createdAt'])
-      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-      && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
-      && data.projectType is string && data.projectType.size() >= 1 && data.projectType.size() <= 120
-      && data.budgetRange is string && data.budgetRange.size() >= 1 && data.budgetRange.size() <= 120
-      && data.description is string && data.description.size() >= 10 && data.description.size() <= 3000
+      && data.name is string && data.name.size() >= 2 && data.name.size() <= 120 && hasNoScript(data.name)
+      && data.email is string && isValidEmailKey(data.email.lower()) && hasNoScript(data.email)
+      && data.projectType is string && data.projectType.size() >= 1 && data.projectType.size() <= 120 && hasNoScript(data.projectType)
+      && data.budgetRange is string && data.budgetRange.size() >= 1 && data.budgetRange.size() <= 120 && hasNoScript(data.budgetRange)
+      && data.description is string && data.description.size() >= 10 && data.description.size() <= 3000 && hasNoScript(data.description)
       && data.status in ['new', 'reviewed', 'archived']
       && data.createdAt is timestamp;
     }
@@ -447,7 +459,7 @@ service cloud.firestore {
 
     match /accessConfig/{configId} {
       allow get: if isValidId(configId) && configId == 'primaryOwner' && (
-        isAdmin()
+        canManageAccess()
         || (isVerified() && ('email' in request.auth.token) && request.auth.token.email is string && request.auth.token.email.lower() == 'templesylvester4all@gmail.com')
       );
       allow list: if false;

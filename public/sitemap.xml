@@ -1,56 +1,56 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>/</loc>
-    <lastmod>2026-11-27</lastmod>
+    <loc>https://temple-sylvester-twinstamedia.vercel.app/</loc>
+    <lastmod>2026-12-03</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>/projects</loc>
-    <lastmod>2026-11-27</lastmod>
+    <loc>https://temple-sylvester-twinstamedia.vercel.app/projects</loc>
+    <lastmod>2026-12-03</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>/projects/aether-architects-identity</loc>
-    <lastmod>2026-11-27</lastmod>
+    <loc>https://temple-sylvester-twinstamedia.vercel.app/projects/aether-architects-identity</loc>
+    <lastmod>2026-12-03</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>/projects/zurich-concrete-typografie</loc>
-    <lastmod>2026-11-27</lastmod>
+    <loc>https://temple-sylvester-twinstamedia.vercel.app/projects/zurich-concrete-typografie</loc>
+    <lastmod>2026-12-03</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>/projects/aethelred-botanical-packaging</loc>
-    <lastmod>2026-11-27</lastmod>
+    <loc>https://temple-sylvester-twinstamedia.vercel.app/projects/aethelred-botanical-packaging</loc>
+    <lastmod>2026-12-03</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>/projects/architectural-form-monograph</loc>
-    <lastmod>2026-11-27</lastmod>
+    <loc>https://temple-sylvester-twinstamedia.vercel.app/projects/architectural-form-monograph</loc>
+    <lastmod>2026-12-03</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>/services</loc>
-    <lastmod>2026-11-27</lastmod>
+    <loc>https://temple-sylvester-twinstamedia.vercel.app/services</loc>
+    <lastmod>2026-12-03</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>/about</loc>
-    <lastmod>2026-11-27</lastmod>
+    <loc>https://temple-sylvester-twinstamedia.vercel.app/about</loc>
+    <lastmod>2026-12-03</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>/contact</loc>
-    <lastmod>2026-11-27</lastmod>
+    <loc>https://temple-sylvester-twinstamedia.vercel.app/contact</loc>
+    <lastmod>2026-12-03</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>

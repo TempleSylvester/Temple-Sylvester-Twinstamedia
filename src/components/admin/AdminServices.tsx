@@ -35,6 +35,7 @@ export const AdminServices: React.FC = () => {
   const [sortOrder, setSortOrder] = useState(1);
   const [visible, setVisible] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -70,6 +71,7 @@ export const AdminServices: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || !title.trim() || !description.trim()) return;
+    setErrorMsg(null);
     setSaving(true);
     try {
       await saveService({
@@ -82,24 +84,36 @@ export const AdminServices: React.FC = () => {
         visible,
       });
       setEditing(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save service.');
     } finally {
       setSaving(false);
     }
   };
 
   const toggleVisibility = async (srv: ServiceItem) => {
-    await saveService({ ...srv, visible: !srv.visible });
+    setErrorMsg(null);
+    try {
+      await saveService({ ...srv, visible: !srv.visible });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update service visibility.');
+    }
   };
 
   const moveOrder = async (idx: number, dir: -1 | 1) => {
     const targetIdx = idx + dir;
     if (targetIdx < 0 || targetIdx >= services.length) return;
+    setErrorMsg(null);
     const current = services[idx];
     const swap = services[targetIdx];
-    await Promise.all([
-      saveService({ ...current, sortOrder: swap.sortOrder }),
-      saveService({ ...swap, sortOrder: current.sortOrder }),
-    ]);
+    try {
+      await Promise.all([
+        saveService({ ...current, sortOrder: swap.sortOrder }),
+        saveService({ ...swap, sortOrder: current.sortOrder }),
+      ]);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to reorder services.');
+    }
   };
 
   return (
@@ -123,6 +137,15 @@ export const AdminServices: React.FC = () => {
           <span>Add Service</span>
         </button>
       </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+        >
+          {errorMsg}
+        </div>
+      )}
 
       {editing && (
         <form
@@ -308,7 +331,15 @@ export const AdminServices: React.FC = () => {
                 <div className="flex items-center gap-1.5 ml-2">
                   <button
                     type="button"
-                    onClick={() => deleteService(srv.id).then(() => setConfirmDeleteId(null))}
+                    onClick={async () => {
+                      setErrorMsg(null);
+                      try {
+                        await deleteService(srv.id);
+                        setConfirmDeleteId(null);
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : 'Unable to delete service.');
+                      }
+                    }}
                     className="px-2.5 py-1 bg-[#AA0000] text-white text-xs rounded cursor-pointer"
                   >
                     Delete

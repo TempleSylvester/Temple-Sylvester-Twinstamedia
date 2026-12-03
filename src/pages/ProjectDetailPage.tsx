@@ -6,6 +6,7 @@ import {
   BarChart3,
   ChevronLeft,
   ChevronRight,
+  Layers,
   Maximize2,
   X,
 } from 'lucide-react';
@@ -63,7 +64,10 @@ export const ProjectDetailPage: React.FC = () => {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [activeBarIndex, setActiveBarIndex] = useState<number | null>(null);
   const [heroLoaded, setHeroLoaded] = useState(false);
+  const [heroError, setHeroError] = useState(false);
   const [slideLoaded, setSlideLoaded] = useState(false);
+  const [slideError, setSlideError] = useState(false);
+  const [lightboxError, setLightboxError] = useState(false);
   const [thumbLoadedMap, setThumbLoadedMap] = useState<Record<string, boolean>>({});
   const [chartReady, setChartReady] = useState(false);
   const touchStartX = useRef<number | null>(null);
@@ -78,13 +82,21 @@ export const ProjectDetailPage: React.FC = () => {
     setActiveSlide(0);
     setLightboxIndex(null);
     setHeroLoaded(false);
+    setHeroError(false);
     setSlideLoaded(false);
+    setSlideError(false);
+    setLightboxError(false);
     setThumbLoadedMap({});
   }, [slug]);
 
   useEffect(() => {
     setSlideLoaded(false);
+    setSlideError(false);
   }, [activeSlide]);
+
+  useEffect(() => {
+    setLightboxError(false);
+  }, [lightboxIndex]);
 
   useEffect(() => {
     if (loading || !project) {
@@ -276,24 +288,39 @@ export const ProjectDetailPage: React.FC = () => {
       {/* Hero Cover Image */}
       {safeCoverUrl && (
         <div className="relative mb-16 rounded-2xl overflow-hidden bg-white dark:bg-[#170000] border border-[#690000]/15 dark:border-[#AA0000]/25 min-h-[260px] sm:min-h-[380px]">
-          {!heroLoaded && (
+          {!heroLoaded && !heroError && (
             <div
               aria-hidden="true"
               className="absolute inset-0 skeleton-shimmer"
             />
           )}
-          <img
-            src={safeCoverUrl}
-            alt={`${project.title} — ${project.categoryName} cover showcase`}
-            fetchPriority="high"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onLoad={() => setHeroLoaded(true)}
-            onError={() => setHeroLoaded(true)}
-            className={`w-full max-h-[75vh] object-cover transition-opacity duration-500 ${
-              heroLoaded ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
+          {heroError ? (
+            <div className="w-full min-h-[260px] sm:min-h-[380px] flex flex-col items-center justify-center p-8 text-center bg-gradient-to-br from-[#F3EAEA] to-[#FAF6F6] dark:from-[#240202] dark:to-[#170000]">
+              <Layers className="w-10 h-10 text-[#AA0000] dark:text-[#E84848] mb-3" />
+              <p className="font-display text-lg font-medium text-[#170000] dark:text-[#F7F2F2]">
+                {project.title}
+              </p>
+              <p className="text-xs text-[#6E4A4A] dark:text-[#B09494] mt-1">
+                Cover visual unavailable
+              </p>
+            </div>
+          ) : (
+            <img
+              src={safeCoverUrl}
+              alt={`${project.title} — ${project.categoryName} cover showcase`}
+              fetchPriority="high"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onLoad={() => setHeroLoaded(true)}
+              onError={() => {
+                setHeroError(true);
+                setHeroLoaded(true);
+              }}
+              className={`w-full max-h-[75vh] object-cover transition-opacity duration-500 ${
+                heroLoaded ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          )}
         </div>
       )}
 
@@ -341,7 +368,7 @@ export const ProjectDetailPage: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center bg-white dark:bg-[#170000] border border-[#690000]/15 dark:border-[#AA0000]/25 rounded-2xl p-6 sm:p-8">
               <div className="lg:col-span-8 h-[300px] w-full min-w-0">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart
                     data={metricsData}
                     margin={{ top: 12, right: 12, left: -12, bottom: 4 }}
@@ -512,23 +539,35 @@ export const ProjectDetailPage: React.FC = () => {
                     aria-label="Open high-resolution lightbox"
                     className="relative w-full h-full block cursor-zoom-in"
                   >
-                    {!slideLoaded && (
+                    {!slideLoaded && !slideError && (
                       <div
                         aria-hidden="true"
                         className="absolute inset-0 skeleton-shimmer"
                       />
                     )}
-                    <img
-                      src={currentImage.url}
-                      alt={currentImage.caption || `${project.title} — Plate ${activeSlide + 1}`}
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onLoad={() => setSlideLoaded(true)}
-                      onError={() => setSlideLoaded(true)}
-                      className={`w-full h-full object-cover transition-opacity duration-300 ${
-                        slideLoaded ? 'opacity-100' : 'opacity-0'
-                      }`}
-                    />
+                    {slideError ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#F3EAEA] to-[#FAF6F6] dark:from-[#240202] dark:to-[#170000]">
+                        <Layers className="w-8 h-8 text-[#AA0000] dark:text-[#E84848] mb-2" />
+                        <p className="text-xs text-[#6E4A4A] dark:text-[#B09494]">
+                          {currentImage.caption || `${project.title} — Plate ${activeSlide + 1}`}
+                        </p>
+                      </div>
+                    ) : (
+                      <img
+                        src={currentImage.url}
+                        alt={currentImage.caption || `${project.title} — Plate ${activeSlide + 1}`}
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onLoad={() => setSlideLoaded(true)}
+                        onError={() => {
+                          setSlideError(true);
+                          setSlideLoaded(true);
+                        }}
+                        className={`w-full h-full object-cover transition-opacity duration-300 ${
+                          slideLoaded ? 'opacity-100' : 'opacity-0'
+                        }`}
+                      />
+                    )}
                   </button>
                 </motion.div>
               </AnimatePresence>
@@ -637,32 +676,32 @@ export const ProjectDetailPage: React.FC = () => {
           {adjacent.prev ? (
             <Link
               to={`/projects/${adjacent.prev.slug}`}
-              className="group flex items-center gap-3 text-left"
+              className="group flex items-center gap-3 text-left min-w-0 sm:max-w-[46%]"
             >
-              <ArrowLeft className="w-5 h-5 text-[#6E4A4A] dark:text-[#B09494] group-hover:text-[#AA0000] dark:group-hover:text-[#E84848] transition-colors" />
-              <div>
+              <ArrowLeft className="w-5 h-5 shrink-0 text-[#6E4A4A] dark:text-[#B09494] group-hover:text-[#AA0000] dark:group-hover:text-[#E84848] transition-colors" />
+              <div className="min-w-0">
                 <p className="text-xs text-[#6E4A4A] dark:text-[#B09494]">Previous Project</p>
-                <p className="font-display text-lg font-semibold text-[#170000] dark:text-[#F7F2F2] group-hover:text-[#690000] dark:group-hover:text-white">
+                <p className="font-display text-lg font-semibold text-[#170000] dark:text-[#F7F2F2] group-hover:text-[#690000] dark:group-hover:text-white break-words">
                   {adjacent.prev.title}
                 </p>
               </div>
             </Link>
           ) : (
-            <div />
+            <div className="hidden sm:block" />
           )}
 
           {adjacent.next && (
             <Link
               to={`/projects/${adjacent.next.slug}`}
-              className="group flex items-center justify-end gap-3 text-right"
+              className="group flex items-center justify-end gap-3 text-right min-w-0 sm:max-w-[46%] sm:ml-auto"
             >
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs text-[#6E4A4A] dark:text-[#B09494]">Next Project</p>
-                <p className="font-display text-lg font-semibold text-[#170000] dark:text-[#F7F2F2] group-hover:text-[#690000] dark:group-hover:text-white">
+                <p className="font-display text-lg font-semibold text-[#170000] dark:text-[#F7F2F2] group-hover:text-[#690000] dark:group-hover:text-white break-words">
                   {adjacent.next.title}
                 </p>
               </div>
-              <ArrowRight className="w-5 h-5 text-[#6E4A4A] dark:text-[#B09494] group-hover:text-[#AA0000] dark:group-hover:text-[#E84848] transition-colors" />
+              <ArrowRight className="w-5 h-5 shrink-0 text-[#6E4A4A] dark:text-[#B09494] group-hover:text-[#AA0000] dark:group-hover:text-[#E84848] transition-colors" />
             </Link>
           )}
         </nav>
@@ -717,13 +756,21 @@ export const ProjectDetailPage: React.FC = () => {
             className="max-w-5xl w-full flex flex-col items-center gap-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <img
-              src={gallery[lightboxIndex].url}
-              alt={gallery[lightboxIndex].caption || `${project.title} — ${project.categoryName}`}
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="max-h-[80vh] w-auto object-contain rounded-lg"
-            />
+            {lightboxError ? (
+              <div className="w-full max-w-lg aspect-[16/10] rounded-lg bg-[#170000] border border-[#AA0000]/30 flex flex-col items-center justify-center p-8 text-center">
+                <Layers className="w-10 h-10 text-[#E84848] mb-3" />
+                <p className="text-sm text-[#DCC8C8]">Image unavailable</p>
+              </div>
+            ) : (
+              <img
+                src={gallery[lightboxIndex].url}
+                alt={gallery[lightboxIndex].caption || `${project.title} — ${project.categoryName}`}
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => setLightboxError(true)}
+                className="max-h-[80vh] w-auto object-contain rounded-lg"
+              />
+            )}
             {gallery[lightboxIndex].caption && (
               <p className="text-sm text-[#DCC8C8] text-center">
                 {gallery[lightboxIndex].caption}

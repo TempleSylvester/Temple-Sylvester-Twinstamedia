@@ -287,41 +287,45 @@ export const AdminBackupAccess: React.FC = () => {
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-              <div className="sm:w-56">
+              <div className="sm:w-64">
                 <label className="block text-xs text-[#5E4A4A] dark:text-[#B8A6A6] mb-1.5">
-                  Enter Owner Security Code *
+                  {ownerConfig?.codeHash
+                    ? 'Enter Owner Security Code *'
+                    : 'Create Owner Security Code (6+ chars) *'}
                 </label>
                 <input
                   type="password"
-                  inputMode="numeric"
+                  minLength={6}
                   maxLength={12}
                   required
                   value={securityCodeInput}
                   onChange={(e) => setSecurityCodeInput(e.target.value)}
-                  placeholder="Enter code"
+                  placeholder={ownerConfig?.codeHash ? 'Enter code' : 'Choose a 6–12 char code'}
                   className="w-full px-3.5 py-2.5 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 rounded-lg text-sm font-mono-tabular tracking-widest text-[#170000] dark:text-[#F7F2F2] focus:outline-none focus:border-[#AA0000]"
                 />
               </div>
 
               <button
                 type="submit"
-                disabled={processingOwnerState || !securityCodeInput.trim()}
+                disabled={processingOwnerState || securityCodeInput.trim().length < 6}
                 className="px-5 py-2.5 bg-[#690000] hover:bg-[#AA0000] disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
               >
                 {processingOwnerState ? 'Delisting...' : 'Confirm Delist Primary Email'}
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setShowRecoveryPanel(true);
-                  setRecoveryReceipt(null);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-[#AA0000] dark:text-[#E84848] hover:underline cursor-pointer"
-              >
-                <LifeBuoy className="w-3.5 h-3.5" />
-                <span>Forgot Code? Recover</span>
-              </button>
+              {ownerConfig?.codeHash && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRecoveryPanel(true);
+                    setRecoveryReceipt(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-[#AA0000] dark:text-[#E84848] hover:underline cursor-pointer"
+                >
+                  <LifeBuoy className="w-3.5 h-3.5" />
+                  <span>Forgot Code? Recover</span>
+                </button>
+              )}
             </div>
           </form>
         )}

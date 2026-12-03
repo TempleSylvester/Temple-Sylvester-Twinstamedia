@@ -63,3 +63,21 @@ export function sanitizeImageUrl(rawUrl?: string | null): string {
     return '';
   }
 }
+
+const DANGEROUS_MARKUP_RE =
+  /<\s*\/?\s*(script|iframe|object|embed|svg|style)\b|javascript\s*:|vbscript\s*:|data\s*:\s*text\/html|on(?:error|load|click|focus|mouseover|mouseenter)\s*=/i;
+
+export function containsDangerousMarkup(value?: string | null): boolean {
+  if (typeof value !== 'string' || !value) return false;
+  return DANGEROUS_MARKUP_RE.test(value);
+}
+
+export function sanitizePlainText(value?: string | null): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/<\s*\/?\s*(script|iframe|object|embed|svg|style)\b[^>]*>/gi, '')
+    .replace(/(javascript|vbscript)\s*:/gi, '')
+    .replace(/data\s*:\s*text\/html/gi, '')
+    .replace(/on(?:error|load|click|focus|mouseover|mouseenter)\s*=/gi, '');
+}
+

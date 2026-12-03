@@ -2,8 +2,6 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Briefcase,
-  Check,
-  Copy,
   Database,
   ExternalLink,
   FileText,
@@ -38,7 +36,7 @@ import { AdminSeoManager } from '../components/admin/AdminSeoManager';
 import { AdminServices } from '../components/admin/AdminServices';
 import { AdminTestimonials } from '../components/admin/AdminTestimonials';
 import { usePortfolio } from '../context/PortfolioContext';
-import { ADMIN_EMAIL, FIREBASE_PROJECT_ID, isFirebaseConfigured } from '../firebase';
+import { ADMIN_EMAIL, isFirebaseConfigured } from '../firebase';
 
 type AdminTab =
   | 'overview'
@@ -80,9 +78,8 @@ export const AdminPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [seedError, setSeedError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-  const [copiedHost, setCopiedHost] = useState(false);
-  const [copiedEnvKeys, setCopiedEnvKeys] = useState(false);
 
   if (!authReady) {
     return (
@@ -117,43 +114,6 @@ export const AdminPage: React.FC = () => {
             >
               <p className="leading-relaxed">{authError}</p>
 
-              {authErrorCode === 'auth/unauthorized-domain' && typeof window !== 'undefined' && (
-                <div className="pt-2 border-t border-[#AA0000]/25 space-y-2">
-                  <div className="flex items-center justify-between gap-2 bg-white/80 dark:bg-[#100000] border border-[#690000]/20 dark:border-white/10 rounded px-2.5 py-1.5">
-                    <span className="font-mono-tabular text-[11px] truncate select-all">
-                      {window.location.hostname}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(window.location.hostname);
-                        setCopiedHost(true);
-                        window.setTimeout(() => setCopiedHost(false), 2000);
-                      }}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] shrink-0 cursor-pointer"
-                    >
-                      {copiedHost ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedHost ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  </div>
-                  <a
-                    href={
-                      FIREBASE_PROJECT_ID
-                        ? `https://console.firebase.google.com/project/${encodeURIComponent(
-                            FIREBASE_PROJECT_ID
-                          )}/authentication/settings`
-                        : 'https://console.firebase.google.com/'
-                    }
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] hover:underline"
-                  >
-                    <span>Open Firebase Authorized Domains</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
-              )}
-
               {authErrorCode === 'auth/popup-blocked' && typeof window !== 'undefined' && (
                 <div className="pt-2 border-t border-[#AA0000]/25 flex flex-wrap gap-2">
                   {window.self !== window.top ? (
@@ -179,7 +139,7 @@ export const AdminPage: React.FC = () => {
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#690000] hover:bg-[#AA0000] text-white text-[11px] font-semibold transition-colors cursor-pointer"
                     >
-                      <span>Sign In via Page Redirect</span>
+                      <span>Continue with Page Redirect</span>
                     </button>
                   )}
                 </div>
@@ -188,98 +148,30 @@ export const AdminPage: React.FC = () => {
           )}
 
           {!isFirebaseConfigured ? (
-            <div className="space-y-4">
+            <div className="space-y-3">
               <button
                 type="button"
                 disabled
                 aria-disabled="true"
                 className="w-full py-3 bg-[#690000]/35 text-white/70 text-sm font-semibold rounded-lg cursor-not-allowed"
               >
-                Sign In with Google (Firebase Not Connected)
+                Sign In with Google
               </button>
-
               <div
                 role="status"
-                className="p-4 rounded-lg bg-[#690000]/10 dark:bg-[#690000]/25 border border-[#690000]/25 dark:border-[#AA0000]/40 text-xs text-[#4D2D2D] dark:text-[#DCC8C8] space-y-3 leading-relaxed"
+                className="p-3.5 rounded-lg bg-[#690000]/10 dark:bg-[#690000]/25 border border-[#690000]/25 dark:border-[#AA0000]/40 text-xs text-[#4D2D2D] dark:text-[#DCC8C8] leading-relaxed"
               >
-                <p className="font-semibold text-[#170000] dark:text-[#F7F2F2]">
-                  Add Firebase Environment Variables to activate Sign-In
-                </p>
-                <p>
-                  Because API keys are kept out of GitHub for security, set these variables in your hosting dashboard (e.g. Vercel → Settings → Environment Variables), redeploy, and add this domain under Firebase Authentication → Authorized domains:
-                </p>
-
-                <div className="bg-white/80 dark:bg-[#100000] border border-[#690000]/20 dark:border-white/10 rounded p-2.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[11px] text-[#170000] dark:text-[#F7F2F2]">
-                      Required Environment Variables
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(
-                          [
-                            'VITE_FIREBASE_API_KEY=',
-                            'VITE_FIREBASE_AUTH_DOMAIN=',
-                            'VITE_FIREBASE_PROJECT_ID=',
-                            'VITE_FIREBASE_DATABASE_ID=',
-                            'VITE_FIREBASE_STORAGE_BUCKET=',
-                            'VITE_FIREBASE_APP_ID=',
-                          ].join('\n')
-                        );
-                        setCopiedEnvKeys(true);
-                        window.setTimeout(() => setCopiedEnvKeys(false), 2000);
-                      }}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] shrink-0 cursor-pointer"
-                    >
-                      {copiedEnvKeys ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedEnvKeys ? 'Copied' : 'Copy Names'}</span>
-                    </button>
-                  </div>
-                  <p className="font-mono-tabular text-[11px] text-[#5E4A4A] dark:text-[#B8A6A6] break-all">
-                    VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, VITE_FIREBASE_DATABASE_ID, VITE_FIREBASE_STORAGE_BUCKET, VITE_FIREBASE_APP_ID (or single VITE_FIREBASE_CONFIG JSON)
-                  </p>
-                </div>
-
-                {typeof window !== 'undefined' && (
-                  <div className="flex items-center justify-between gap-2 bg-white/80 dark:bg-[#100000] border border-[#690000]/20 dark:border-white/10 rounded px-2.5 py-1.5">
-                    <span className="font-mono-tabular text-[11px] text-[#170000] dark:text-[#F7F2F2] truncate select-all">
-                      {window.location.hostname}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(window.location.hostname);
-                        setCopiedHost(true);
-                        window.setTimeout(() => setCopiedHost(false), 2000);
-                      }}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] shrink-0 cursor-pointer"
-                    >
-                      {copiedHost ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedHost ? 'Copied' : 'Copy Domain'}</span>
-                    </button>
-                  </div>
-                )}
-
-                <a
-                  href="https://console.firebase.google.com/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#AA0000] dark:text-[#E84848] hover:underline"
-                >
-                  <span>Open Firebase Console</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
+                Sign-in is currently unavailable. Please contact support for assistance.
               </div>
             </div>
           ) : user && !isAdmin ? (
             <div className="space-y-3">
-              <p className="text-xs text-[#5E4A4A] dark:text-[#B8A6A6]">
-                Signed in as{' '}
+              <p className="text-xs text-[#5E4A4A] dark:text-[#B8A6A6] leading-relaxed">
+                This email is restricted (
                 <span className="text-[#170000] dark:text-[#F7F2F2] font-mono-tabular">
                   {user.email}
                 </span>
-                , which does not have access to this portal.
+                ). Please sign in with an authorized studio account.
               </p>
               <button
                 type="button"
@@ -366,9 +258,12 @@ export const AdminPage: React.FC = () => {
   ];
 
   const handleSeed = async () => {
+    setSeedError(null);
     setSeeding(true);
     try {
       await seedInitialContent();
+    } catch (err) {
+      setSeedError(err instanceof Error ? err.message : 'Unable to initialize starter content.');
     } finally {
       setSeeding(false);
     }
@@ -396,8 +291,8 @@ export const AdminPage: React.FC = () => {
       {/* Sidebar */}
       <aside
         className={`${
-          mobileMenuOpen ? 'block' : 'hidden'
-        } lg:block w-full lg:w-64 shrink-0 bg-white dark:bg-[#170000] border-r border-[#690000]/15 dark:border-white/10 p-4 flex flex-col justify-between`}
+          mobileMenuOpen ? 'flex' : 'hidden'
+        } lg:flex flex-col justify-between w-full lg:w-64 shrink-0 bg-white dark:bg-[#170000] border-b lg:border-b-0 lg:border-r border-[#690000]/15 dark:border-white/10 p-4`}
       >
         <div className="space-y-1">
           <div className="px-3 py-2 mb-3">
@@ -465,6 +360,15 @@ export const AdminPage: React.FC = () => {
             >
               Manage Access
             </button>
+          </div>
+        )}
+
+        {seedError && (
+          <div
+            role="alert"
+            className="mb-6 p-4 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+          >
+            {seedError}
           </div>
         )}
 

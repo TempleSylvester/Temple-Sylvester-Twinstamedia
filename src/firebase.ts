@@ -1,7 +1,6 @@
 import { FirebaseApp, initializeApp } from 'firebase/app';
 import { Auth, GoogleAuthProvider, getAuth } from 'firebase/auth';
 import { Firestore, doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import { FirebaseStorage, getStorage } from 'firebase/storage';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -9,7 +8,7 @@ interface FirebaseAppletConfig {
   apiKey: string;
   authDomain: string;
   firestoreDatabaseId?: string;
-  storageBucket: string;
+  storageBucket?: string;
   messagingSenderId?: string;
   measurementId?: string;
 }
@@ -22,6 +21,19 @@ const localConfig = localConfigModules['/firebase-applet-config.json']?.default;
 
 function cleanEnvValue(value: unknown): string {
   return typeof value === 'string' ? value.trim().replace(/^["']|["']$/g, '') : '';
+}
+
+function normalizeHost(value: unknown): string {
+  const cleaned = cleanEnvValue(value);
+  if (!cleaned) return '';
+  return cleaned
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0]
+    .trim();
+}
+
+function normalizeProjectId(value: unknown): string {
+  return normalizeHost(value).split('.')[0].trim();
 }
 
 function parseEnvConfig(raw: unknown): Partial<FirebaseAppletConfig> {
@@ -41,28 +53,47 @@ function parseEnvConfig(raw: unknown): Partial<FirebaseAppletConfig> {
   }
 }
 
+function resolveAuthDomain(configuredDomain: string, fallbackProjectId: string): string {
+  const useSameOrigin =
+    cleanEnvValue(import.meta.env.VITE_FIREBASE_SAME_ORIGIN_AUTH).toLowerCase() === 'true';
+
+  if (
+    useSameOrigin &&
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1' &&
+    !window.location.hostname.endsWith('.run.app')
+  ) {
+    return window.location.host;
+  }
+
+  return configuredDomain || (fallbackProjectId ? `${fallbackProjectId}.firebaseapp.com` : '');
+}
+
 const envJsonConfig = parseEnvConfig(import.meta.env.VITE_FIREBASE_CONFIG);
 
 const projectId =
-  cleanEnvValue(import.meta.env.VITE_FIREBASE_PROJECT_ID) ||
-  cleanEnvValue(envJsonConfig.projectId) ||
-  cleanEnvValue(localConfig?.projectId);
+  normalizeProjectId(import.meta.env.VITE_FIREBASE_PROJECT_ID) ||
+  normalizeProjectId(envJsonConfig.projectId) ||
+  normalizeProjectId(localConfig?.projectId);
+
+const configuredAuthDomain =
+  normalizeHost(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) ||
+  normalizeHost(envJsonConfig.authDomain) ||
+  normalizeHost(localConfig?.authDomain);
 
 const firebaseConfig: FirebaseAppletConfig = {
   apiKey:
     cleanEnvValue(import.meta.env.VITE_FIREBASE_API_KEY) ||
     cleanEnvValue(envJsonConfig.apiKey) ||
     cleanEnvValue(localConfig?.apiKey),
-  authDomain:
-    cleanEnvValue(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) ||
-    cleanEnvValue(envJsonConfig.authDomain) ||
-    cleanEnvValue(localConfig?.authDomain) ||
-    (projectId ? `${projectId}.firebaseapp.com` : ''),
+  authDomain: resolveAuthDomain(configuredAuthDomain, projectId),
   projectId,
   storageBucket:
-    cleanEnvValue(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) ||
-    cleanEnvValue(envJsonConfig.storageBucket) ||
-    cleanEnvValue(localConfig?.storageBucket) ||
+    normalizeHost(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) ||
+    normalizeHost(envJsonConfig.storageBucket) ||
+    normalizeHost(localConfig?.storageBucket) ||
     (projectId ? `${projectId}.firebasestorage.app` : ''),
   messagingSenderId:
     cleanEnvValue(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID) ||
@@ -86,7 +117,6 @@ const firebaseConfig: FirebaseAppletConfig = {
 export const ADMIN_EMAIL = 'templesylvester4all@gmail.com';
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId || '(default)';
-export const STORAGE_BUCKET = firebaseConfig.storageBucket;
 
 export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
@@ -95,24 +125,23 @@ export const isFirebaseConfigured = Boolean(
 let app: FirebaseApp | null = null;
 let db: Firestore | null = null;
 let auth: Auth | null = null;
-let storage: FirebaseStorage | null = null;
 
 if (isFirebaseConfigured) {
   try {
     app = initializeApp(firebaseConfig);
     db = getFirestore(app, FIRESTORE_DATABASE_ID);
     auth = getAuth(app);
-    storage = getStorage(app);
-  } catch (err) {
-    console.warn('Firebase initialization skipped:', err);
+  } catch {
+    if (import.meta.env.DEV) {
+      console.warn('Firebase initialization skipped.');
+    }
     app = null;
     db = null;
     auth = null;
-    storage = null;
   }
 }
 
-export { app, db, auth, storage };
+export { app, db, auth };
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -122,7 +151,11 @@ async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    if (
+      import.meta.env.DEV &&
+      error instanceof Error &&
+      error.message.includes('the client is offline')
+    ) {
       console.error('Please check your Firebase configuration: client is offline.');
     }
   }

@@ -89,10 +89,15 @@ export const AdminTestimonials: React.FC = () => {
   };
 
   const handleToggleVisible = async (item: TestimonialItem) => {
-    await saveTestimonial({
-      ...item,
-      visible: !item.visible,
-    });
+    setErrorMsg(null);
+    try {
+      await saveTestimonial({
+        ...item,
+        visible: !item.visible,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update testimonial visibility.');
+    }
   };
 
   return (
@@ -121,6 +126,15 @@ export const AdminTestimonials: React.FC = () => {
         <div className="p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-500/35 text-xs text-[#170000] dark:text-[#F7F2F2] flex items-center gap-2">
           <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>{savedNotice}</span>
+        </div>
+      )}
+
+      {!editing && errorMsg && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+        >
+          {errorMsg}
         </div>
       )}
 
@@ -348,7 +362,17 @@ export const AdminTestimonials: React.FC = () => {
                   <div className="flex items-center gap-1.5 ml-1">
                     <button
                       type="button"
-                      onClick={() => deleteTestimonial(item.id).then(() => setConfirmDeleteId(null))}
+                      onClick={async () => {
+                        setErrorMsg(null);
+                        try {
+                          await deleteTestimonial(item.id);
+                          setConfirmDeleteId(null);
+                        } catch (err) {
+                          setErrorMsg(
+                            err instanceof Error ? err.message : 'Unable to delete testimonial.'
+                          );
+                        }
+                      }}
                       className="px-2.5 py-1 bg-[#AA0000] text-white text-xs rounded cursor-pointer"
                     >
                       Delete

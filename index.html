@@ -44,15 +44,28 @@
     <meta name="theme-color" content="#170000" />
     <script>
       (function () {
+        var isLight = false;
         try {
           var t = localStorage.getItem('twinsta-theme');
           if (t === 'light') {
+            isLight = true;
             document.documentElement.classList.remove('dark');
             document.documentElement.style.colorScheme = 'light';
           } else {
             document.documentElement.classList.add('dark');
             document.documentElement.style.colorScheme = 'dark';
           }
+        } catch (e) {}
+        try {
+          var preload = document.createElement('link');
+          preload.rel = 'preload';
+          preload.as = 'video';
+          preload.type = 'video/mp4';
+          preload.setAttribute('fetchpriority', 'high');
+          preload.href = isLight
+            ? '/assets/aistudio/Dark_to_light_video_transformation_ce01057c_368799cc.mp4'
+            : '/assets/aistudio/Gaming_mouse_exploded-view_anima__52b9885c_d984cf9e.mp4';
+          document.head.appendChild(preload);
         } catch (e) {}
       })();
     </script>

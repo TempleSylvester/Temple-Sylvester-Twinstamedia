@@ -62,9 +62,28 @@ export const ContactPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
+  const availableServiceTitles = useMemo(
+    () => visibleServices.map((s) => s.title),
+    [visibleServices]
+  );
+
   useEffect(() => {
-    if (initialService) setProjectType(initialService);
-  }, [initialService]);
+    if (initialService) {
+      setProjectType(initialService);
+      return;
+    }
+    if (
+      availableServiceTitles.length > 0 &&
+      projectType !== 'Custom / Multi-Disciplinary' &&
+      !availableServiceTitles.includes(projectType)
+    ) {
+      setProjectType(availableServiceTitles[0]);
+    }
+  }, [initialService, availableServiceTitles, projectType]);
+
+  const hasMatchingServiceOption =
+    projectType === 'Custom / Multi-Disciplinary' ||
+    availableServiceTitles.includes(projectType);
 
   const formValues: EnquiryFormValues = useMemo(
     () => ({ name, email, projectType, budgetRange, description }),
@@ -124,9 +143,8 @@ export const ContactPage: React.FC = () => {
     }
   };
 
-  const whatsappHref = contactContent.whatsapp
-    ? `https://wa.me/${contactContent.whatsapp.replace(/[^0-9]/g, '')}`
-    : '';
+  const whatsappDigits = (contactContent.whatsapp ?? '').replace(/[^0-9]/g, '');
+  const whatsappHref = whatsappDigits.length >= 7 ? `https://wa.me/${whatsappDigits}` : '';
 
   const channels = [
     contactContent.email
@@ -204,9 +222,9 @@ export const ContactPage: React.FC = () => {
 
           {channels.length > 0 ? (
             <div className="divide-y divide-[#690000]/12 dark:divide-[#AA0000]/20">
-              {channels.map((ch) => (
+              {channels.map((ch, idx) => (
                 <a
-                  key={ch.label}
+                  key={`${ch.label}-${idx}`}
                   href={ch.href}
                   target={ch.href.startsWith('http') ? '_blank' : undefined}
                   rel={ch.href.startsWith('http') ? 'noopener noreferrer' : undefined}
@@ -385,6 +403,9 @@ export const ContactPage: React.FC = () => {
                     }}
                     className="w-full px-4 py-2.5 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-[#AA0000]/30 rounded-lg text-sm text-[#170000] dark:text-[#F7F2F2] focus:outline-none focus:border-[#AA0000]"
                   >
+                    {!hasMatchingServiceOption && projectType && (
+                      <option value={projectType}>{projectType}</option>
+                    )}
                     {visibleServices.map((s) => (
                       <option key={s.id} value={s.title}>
                         {s.title}

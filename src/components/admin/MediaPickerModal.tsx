@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Image as ImageIcon, Search, Upload, X } from 'lucide-react';
 import { usePortfolio } from '../../context/PortfolioContext';
-import { uploadImageToStorage } from '../../lib/storageUpload';
+import { isCloudinaryConfigured, uploadImageToStorage } from '../../lib/storageUpload';
 import { sanitizeImageUrl } from '../../lib/urlSafety';
 
 interface MediaPickerModalProps {
@@ -39,7 +39,12 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !user) return;
+    if (!file) return;
+    if (!user) {
+      setErrorMsg('Please sign in with an authorized studio account to upload images.');
+      e.target.value = '';
+      return;
+    }
 
     setErrorMsg(null);
     setUploading(true);
@@ -64,10 +69,11 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Upload failed. Ensure Firebase Storage is enabled and storage.rules are deployed.'
+          : 'Unable to upload this image right now. Please try again or paste an image URL below.'
       );
     } finally {
       setUploading(false);
+      setProgress(0);
       e.target.value = '';
     }
   };
@@ -95,6 +101,16 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
         </div>
 
         <div className="p-6 space-y-5 overflow-y-auto flex-1">
+          {!isCloudinaryConfigured && !errorMsg && (
+            <div
+              role="status"
+              className="p-3 rounded-lg bg-[#690000]/8 dark:bg-[#690000]/20 border border-[#690000]/25 dark:border-[#AA0000]/35 text-xs text-[#4D2D2D] dark:text-[#DCC8C8] leading-relaxed"
+            >
+              Add <span className="font-mono-tabular font-semibold">VITE_CLOUDINARY_CLOUD_NAME</span> and{' '}
+              <span className="font-mono-tabular font-semibold">VITE_CLOUDINARY_UPLOAD_PRESET</span> in your hosting settings to enable direct uploads, or paste an image URL below.
+            </div>
+          )}
+
           {errorMsg && (
             <div className="p-3.5 rounded-lg bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]">
               {errorMsg}
@@ -159,40 +175,48 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
                 No uploaded images in your Media Library yet.
               </p>
               <p className="text-xs text-[#7D6666] dark:text-[#8E7A7A] mt-1">
-                Upload an image above to store it in Firebase Storage.
+                Upload an image above or paste an image URL to add it to your Media Library.
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-              {filtered.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    const safe = sanitizeImageUrl(item.url);
-                    if (!safe) return;
-                    onSelect(safe);
-                    onClose();
-                  }}
-                  className="group text-left bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/15 dark:border-white/12 hover:border-[#AA0000] rounded-xl overflow-hidden transition-colors cursor-pointer"
-                >
-                  <div className="aspect-[4/3] bg-[#690000]/10 dark:bg-[#0D0000] overflow-hidden">
-                    <img
-                      src={sanitizeImageUrl(item.url)}
-                      alt={item.alt || item.name}
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  </div>
-                  <div className="p-2.5">
-                    <p className="text-xs text-[#170000] dark:text-[#F7F2F2] truncate">{item.name}</p>
-                    <p className="text-[11px] text-[#7D6666] dark:text-[#8E7A7A]">
-                      {item.folder || 'General'}
-                    </p>
-                  </div>
-                </button>
-              ))}
+              {filtered.map((item) => {
+                const thumbUrl = sanitizeImageUrl(item.url);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (!thumbUrl) return;
+                      onSelect(thumbUrl);
+                      onClose();
+                    }}
+                    className="group text-left bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/15 dark:border-white/12 hover:border-[#AA0000] rounded-xl overflow-hidden transition-colors cursor-pointer"
+                  >
+                    <div className="aspect-[4/3] bg-[#690000]/10 dark:bg-[#0D0000] overflow-hidden">
+                      {thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={item.alt || item.name}
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center">
+                          <ImageIcon className="w-6 h-6 text-[#7D6666] dark:text-[#8E7A7A]" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-2.5">
+                      <p className="text-xs text-[#170000] dark:text-[#F7F2F2] truncate">{item.name}</p>
+                      <p className="text-[11px] text-[#7D6666] dark:text-[#8E7A7A]">
+                        {item.folder || 'General'}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

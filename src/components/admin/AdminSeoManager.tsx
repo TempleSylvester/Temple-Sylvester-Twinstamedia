@@ -56,6 +56,7 @@ export const AdminSeoManager: React.FC = () => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [uploadingOg, setUploadingOg] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [ogPreviewError, setOgPreviewError] = useState(false);
 
   useEffect(() => {
     setSeoTitle(settingsContent.seoTitle);
@@ -73,6 +74,10 @@ export const AdminSeoManager: React.FC = () => {
     setContactSeoTitle(settingsContent.contactSeoTitle ?? '');
     setContactSeoDescription(settingsContent.contactSeoDescription ?? '');
   }, [settingsContent]);
+
+  useEffect(() => {
+    setOgPreviewError(false);
+  }, [ogImage]);
 
   const handleOgUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -99,10 +104,11 @@ export const AdminSeoManager: React.FC = () => {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Open Graph image upload failed. Ensure Firebase Storage is enabled or paste an image URL.'
+          : 'Open Graph image upload failed. Please try again or paste an image URL.'
       );
     } finally {
       setUploadingOg(false);
+      setUploadProgress(0);
       e.target.value = '';
     }
   };
@@ -372,16 +378,17 @@ export const AdminSeoManager: React.FC = () => {
           </p>
           <div className="rounded-xl overflow-hidden bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/15 dark:border-white/12">
             <div className="aspect-[1.91/1] bg-[#690000]/10 dark:bg-[#0D0000] overflow-hidden">
-              {resolvedOgPreview ? (
+              {resolvedOgPreview && !ogPreviewError ? (
                 <img
                   src={resolvedOgPreview}
                   alt="Open Graph share preview"
                   referrerPolicy="no-referrer"
+                  onError={() => setOgPreviewError(true)}
                   className="w-full h-full object-cover"
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-xs text-[#7D6666] dark:text-[#8E7A7A]">
-                  No og:image configured
+                  {resolvedOgPreview ? 'Preview image failed to load' : 'No og:image configured'}
                 </div>
               )}
             </div>

@@ -2,7 +2,6 @@ import React from 'react';
 
 interface ErrorBoundaryState {
   hasError: boolean;
-  message: string;
 }
 
 export class ErrorBoundary extends React.Component<
@@ -11,18 +10,19 @@ export class ErrorBoundary extends React.Component<
 > {
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false, message: '' };
+    this.state = { hasError: false };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error.message || 'An unexpected error occurred.',
     };
   }
 
   componentDidCatch(error: Error) {
-    console.error('Application ErrorBoundary:', error);
+    if (import.meta.env.DEV) {
+      console.error('Application ErrorBoundary:', error.name || 'Error');
+    }
   }
 
   render() {
@@ -42,7 +42,7 @@ export class ErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={() => {
-                this.setState({ hasError: false, message: '' });
+                this.setState({ hasError: false });
                 window.location.href = '/';
               }}
               className="px-4 py-2 bg-[#690000] hover:bg-[#AA0000] text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"

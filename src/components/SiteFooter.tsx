@@ -43,9 +43,9 @@ export const SiteFooter: React.FC = () => {
           <Link to="/contact" className="hover:text-[#AA0000] dark:hover:text-[#F7F2F2] transition-colors">
             Contact
           </Link>
-          {socialItems.map((s) => (
+          {socialItems.map((s, idx) => (
             <a
-              key={s.label}
+              key={`${s.label}-${idx}`}
               href={s.href}
               target="_blank"
               rel="noopener noreferrer"

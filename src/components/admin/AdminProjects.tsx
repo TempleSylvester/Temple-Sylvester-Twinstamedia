@@ -54,6 +54,7 @@ export const AdminProjects: React.FC = () => {
   const [sortOrder, setSortOrder] = useState(1);
 
   const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [pickerTarget, setPickerTarget] = useState<'cover' | 'gallery' | null>(null);
   const [previewProject, setPreviewProject] = useState<ProjectItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -179,33 +180,51 @@ export const AdminProjects: React.FC = () => {
   const handleSave = async (e: React.FormEvent, overrideStatus?: ProjectStatus) => {
     e.preventDefault();
     if (!editing || !title.trim() || !shortDescription.trim()) return;
+    setActionError(null);
     setSaving(true);
     try {
       await saveProject(buildPayload(overrideStatus), isNew);
       setEditing(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to save project.');
     } finally {
       setSaving(false);
     }
   };
 
   const quickToggleStatus = async (p: ProjectItem) => {
+    setActionError(null);
     const nextStatus: ProjectStatus = p.status === 'published' ? 'draft' : 'published';
-    await saveProject({ ...p, status: nextStatus }, false);
+    try {
+      await saveProject({ ...p, status: nextStatus }, false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update project status.');
+    }
   };
 
   const quickToggleFeatured = async (p: ProjectItem) => {
-    await saveProject({ ...p, featured: !p.featured }, false);
+    setActionError(null);
+    try {
+      await saveProject({ ...p, featured: !p.featured }, false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update featured status.');
+    }
   };
 
   const moveOrder = async (idx: number, dir: -1 | 1) => {
     const targetIdx = idx + dir;
     if (targetIdx < 0 || targetIdx >= filtered.length) return;
+    setActionError(null);
     const current = filtered[idx];
     const swap = filtered[targetIdx];
-    await Promise.all([
-      saveProject({ ...current, sortOrder: swap.sortOrder }, false),
-      saveProject({ ...swap, sortOrder: current.sortOrder }, false),
-    ]);
+    try {
+      await Promise.all([
+        saveProject({ ...current, sortOrder: swap.sortOrder }, false),
+        saveProject({ ...swap, sortOrder: current.sortOrder }, false),
+      ]);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to reorder projects.');
+    }
   };
 
   const moveGalleryItem = (idx: number, dir: -1 | 1) => {
@@ -247,6 +266,15 @@ export const AdminProjects: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {actionError && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+          >
+            {actionError}
+          </div>
+        )}
 
         <form onSubmit={(e) => handleSave(e)} className="space-y-8">
           {/* Core Details */}
@@ -830,6 +858,15 @@ export const AdminProjects: React.FC = () => {
         </button>
       </div>
 
+      {actionError && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+        >
+          {actionError}
+        </div>
+      )}
+
       {/* Filters */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#690000]/15 dark:border-white/10">
         <div className="flex gap-1.5">
@@ -965,7 +1002,17 @@ export const AdminProjects: React.FC = () => {
                   <div className="flex items-center gap-1.5 ml-1">
                     <button
                       type="button"
-                      onClick={() => deleteProject(proj.id).then(() => setConfirmDeleteId(null))}
+                      onClick={async () => {
+                        setActionError(null);
+                        try {
+                          await deleteProject(proj.id);
+                          setConfirmDeleteId(null);
+                        } catch (err) {
+                          setActionError(
+                            err instanceof Error ? err.message : 'Unable to delete project.'
+                          );
+                        }
+                      }}
                       className="px-2.5 py-1 bg-[#AA0000] text-white text-xs rounded cursor-pointer"
                     >
                       Delete

@@ -131,14 +131,31 @@ export const ProjectsPage: React.FC = () => {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredProjects.map((project, index) => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              featuredSpan={project.featured && index === 0 && filteredProjects.length > 2}
-            />
-          ))}
+        <div
+          className={`grid gap-6 ${
+            filteredProjects.length === 1
+              ? 'grid-cols-1 max-w-2xl'
+              : filteredProjects.length === 2 || filteredProjects.length === 4
+              ? 'grid-cols-1 md:grid-cols-2'
+              : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+          }`}
+        >
+          {filteredProjects.map((project, index) => {
+            const usesThreeCols =
+              filteredProjects.length === 3 || filteredProjects.length >= 5;
+            const spanFeatured =
+              usesThreeCols &&
+              project.featured &&
+              index === 0 &&
+              (filteredProjects.length + 1) % 3 === 0;
+            return (
+              <ProjectCard
+                key={project.id}
+                project={project}
+                featuredSpan={spanFeatured}
+              />
+            );
+          })}
         </div>
       )}
     </main>

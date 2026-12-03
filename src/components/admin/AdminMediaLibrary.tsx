@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Copy, Image as ImageIcon, Search, Trash2, Upload, X } from 'lucide-react';
 import { usePortfolio } from '../../context/PortfolioContext';
-import { deleteImageFromStorage, uploadImageToStorage } from '../../lib/storageUpload';
+import {
+  deleteImageFromStorage,
+  isCloudinaryConfigured,
+  uploadImageToStorage,
+} from '../../lib/storageUpload';
 import { sanitizeImageUrl } from '../../lib/urlSafety';
 import { MediaAssetItem } from '../../types/portfolio';
 
@@ -35,7 +39,12 @@ export const AdminMediaLibrary: React.FC = () => {
 
   const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
-    if (!files.length || !user) return;
+    if (!files.length) return;
+    if (!user) {
+      setErrorMsg('Please sign in with an authorized studio account to upload images.');
+      e.target.value = '';
+      return;
+    }
 
     setErrorMsg(null);
     setUploading(true);
@@ -61,7 +70,7 @@ export const AdminMediaLibrary: React.FC = () => {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Upload failed. Ensure Firebase Storage is enabled in your Firebase project and storage.rules are deployed.'
+          : 'Unable to upload this image right now. Please try again or paste a direct image URL.'
       );
     } finally {
       setUploading(false);
@@ -71,15 +80,24 @@ export const AdminMediaLibrary: React.FC = () => {
   };
 
   const handleDelete = async (asset: MediaAssetItem) => {
-    await deleteImageFromStorage(asset.storagePath);
-    await deleteMediaRecord(asset.id);
-    setConfirmDeleteId(null);
+    setErrorMsg(null);
+    try {
+      await deleteImageFromStorage(asset.storagePath);
+      await deleteMediaRecord(asset.id);
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to delete media item.');
+    }
   };
 
   const copyUrl = async (asset: MediaAssetItem) => {
-    await navigator.clipboard.writeText(asset.url);
-    setCopiedId(asset.id);
-    window.setTimeout(() => setCopiedId(null), 1800);
+    try {
+      await navigator.clipboard.writeText(asset.url);
+      setCopiedId(asset.id);
+      window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      setErrorMsg('Clipboard access is restricted here. Copy the URL directly from the preview.');
+    }
   };
 
   return (
@@ -90,7 +108,7 @@ export const AdminMediaLibrary: React.FC = () => {
             Media Library
           </h2>
           <p className="text-sm text-[#5E4A4A] dark:text-[#B8A6A6]">
-            Upload and organize portfolio photography, mockups, and portraits in Firebase Storage.
+            Upload and organize portfolio photography, mockups, and portraits directly to Cloudinary.
           </p>
         </div>
 
@@ -122,6 +140,16 @@ export const AdminMediaLibrary: React.FC = () => {
           </label>
         </div>
       </div>
+
+      {!isCloudinaryConfigured && !errorMsg && (
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-[#690000]/8 dark:bg-[#690000]/20 border border-[#690000]/25 dark:border-[#AA0000]/35 text-xs text-[#4D2D2D] dark:text-[#DCC8C8] leading-relaxed"
+        >
+          Cloudinary direct upload needs <span className="font-mono-tabular font-semibold">VITE_CLOUDINARY_CLOUD_NAME</span> and{' '}
+          <span className="font-mono-tabular font-semibold">VITE_CLOUDINARY_UPLOAD_PRESET</span> (unsigned) in your hosting environment variables. You can also paste any direct image URL inside project, service, or profile editors.
+        </div>
+      )}
 
       {errorMsg && (
         <div
@@ -188,13 +216,19 @@ export const AdminMediaLibrary: React.FC = () => {
                 onClick={() => setPreviewAsset(asset)}
                 className="aspect-[4/3] bg-[#FAF6F6] dark:bg-[#100000] overflow-hidden cursor-zoom-in"
               >
-                <img
-                  src={safeUrl}
-                  alt={asset.alt || asset.name}
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-                />
+                {safeUrl ? (
+                  <img
+                    src={safeUrl}
+                    alt={asset.alt || asset.name}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <ImageIcon className="w-6 h-6 text-[#7D6666] dark:text-[#8E7A7A]" />
+                  </div>
+                )}
               </button>
 
               <div className="p-4 flex-1 flex flex-col justify-between gap-3">

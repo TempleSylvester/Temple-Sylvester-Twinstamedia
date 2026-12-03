@@ -29,7 +29,12 @@ import {
   isFirebaseConfigured,
 } from '../firebase';
 import { OperationType, handleFirestoreError } from '../lib/firestoreError';
-import { sanitizeHref, sanitizeImageUrl } from '../lib/urlSafety';
+import {
+  containsDangerousMarkup,
+  sanitizeHref,
+  sanitizeImageUrl,
+  sanitizePlainText,
+} from '../lib/urlSafety';
 import {
   DEFAULT_ABOUT_CONTENT,
   DEFAULT_ABOUT_PHOTO_URL,
@@ -59,8 +64,7 @@ import {
 } from '../types/portfolio';
 
 const EMAIL_KEY_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
-const DEFAULT_OWNER_CODE_HASH =
-  '34f1a6ce1bbe867e1bb9b2f9574573354c4ef88ae6524aabbc5c9012a934b0c2';
+const MIN_SECURITY_CODE_LENGTH = 6;
 
 async function sha256Hex(value: string): Promise<string> {
   const data = new TextEncoder().encode(value);
@@ -89,27 +93,25 @@ function formatAuthError(err: unknown): { code: string; message: string } {
     typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
       ? (err as { code: string }).code
       : '';
-  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
 
   switch (code) {
     case 'auth/popup-blocked':
       return {
         code,
         message: isEmbeddedIframe()
-          ? 'Your browser blocked the Google sign-in pop-up inside this embedded preview. Allow pop-ups for this site or open Studio Admin in a new browser tab to sign in.'
-          : 'Your browser blocked the Google sign-in pop-up. Allow pop-ups for this site or use Page Redirect Sign-In below.',
+          ? 'Sign-in was blocked in this preview window. Please open Studio Admin in a new browser tab to sign in.'
+          : 'Your browser blocked the sign-in window. Please allow pop-ups or use the alternate sign-in option below.',
       };
     case 'auth/unauthorized-domain':
       return {
         code,
-        message: hostname
-          ? `The domain "${hostname}" is not authorized for Firebase Authentication yet. Add it under Firebase Console → Authentication → Settings → Authorized domains.`
-          : 'This domain is not authorized for Firebase Authentication yet. Add it under Firebase Console → Authentication → Settings → Authorized domains.',
+        message:
+          'Unable to sign in from this web address. Add this domain under Firebase Console → Authentication → Settings → Authorized domains.',
       };
     case 'auth/popup-closed-by-user':
       return {
         code,
-        message: 'Google sign-in was closed before completing. Please try again.',
+        message: 'Sign-in was cancelled before completing. Please try again.',
       };
     case 'auth/cancelled-popup-request':
       return {
@@ -119,17 +121,37 @@ function formatAuthError(err: unknown): { code: string; message: string } {
     case 'auth/operation-not-allowed':
       return {
         code,
-        message: 'Google Sign-In is not enabled for this Firebase project. Enable the Google provider in Firebase Console → Authentication → Sign-in method.',
+        message: 'Google Sign-In is disabled in Firebase Console. Enable Google under Authentication → Sign-in method.',
       };
     case 'auth/network-request-failed':
       return {
         code,
-        message: 'Network error while reaching Google Sign-In. Please check your connection and try again.',
+        message:
+          'Unable to reach the Google Sign-In server. Check your internet connection or enable same-origin auth proxying (VITE_FIREBASE_SAME_ORIGIN_AUTH=true).',
+      };
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+    case 'auth/invalid-email':
+      return {
+        code,
+        message: 'Incorrect email or password. Please check your details and try again.',
+      };
+    case 'auth/user-disabled':
+    case 'auth/account-exists-with-different-credential':
+      return {
+        code,
+        message: 'This email is restricted. Please contact support.',
+      };
+    case 'auth/too-many-requests':
+      return {
+        code,
+        message: 'Too many sign-in attempts. Please wait a moment and try again.',
       };
     default:
       return {
         code,
-        message: err instanceof Error ? err.message : 'Unable to sign in.',
+        message: 'Unable to sign in. Please contact support.',
       };
   }
 }
@@ -243,7 +265,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const authClient = auth;
 
     void getRedirectResult(authClient).catch((err) => {
-      if (!active) return;
+      if (!active || authClient.currentUser) return;
       const formatted = formatAuthError(err);
       redirectError = formatted;
       setAuthErrorCode(formatted.code || null);
@@ -273,7 +295,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setIsAdmin(false);
         setIsOwner(false);
         setAuthReady(true);
-        setAuthError('Your account email must be verified to access the administrator dashboard.');
+        setAuthError('Please verify your email address before signing in.');
         return;
       }
 
@@ -323,13 +345,13 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setIsAdmin(false);
           setAuthError(
             ownerEmailMatches
-              ? `The primary owner email (${ADMIN_EMAIL}) is currently delisted from Studio CMS. Sign in with an authorized backup administrator Google account to manage access or re-list it.`
-              : 'This Google account is not authorized to access the administrator dashboard.'
+              ? 'This email is restricted. Please sign in with an authorized backup account or contact support.'
+              : 'This email is restricted. Please sign in with an authorized studio account.'
           );
         }
       } catch {
         setIsAdmin(false);
-        setAuthError('This Google account is not authorized to access the administrator dashboard.');
+        setAuthError('This email is restricted. Please sign in with an authorized studio account.');
       } finally {
         setAuthReady(true);
       }
@@ -370,8 +392,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (items.length > 0) setHasFirestoreContent(true);
           setLoading(false);
         },
-        (error) => {
-          console.warn('Live projects unavailable; using built-in showcase defaults.', error);
+        () => {
+          if (import.meta.env.DEV) {
+            console.warn('Live projects unavailable; using built-in showcase defaults.');
+          }
           setLoading(false);
         }
       )
@@ -389,8 +413,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setFirestoreCategories(items);
           if (items.length > 0) setHasFirestoreContent(true);
         },
-        (error) => {
-          console.warn('Live categories unavailable; using built-in defaults.', error);
+        () => {
+          if (import.meta.env.DEV) {
+            console.warn('Live categories unavailable; using built-in defaults.');
+          }
         }
       )
     );
@@ -411,8 +437,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setFirestoreServices(items);
           if (items.length > 0) setHasFirestoreContent(true);
         },
-        (error) => {
-          console.warn('Live services unavailable; using built-in defaults.', error);
+        () => {
+          if (import.meta.env.DEV) {
+            console.warn('Live services unavailable; using built-in defaults.');
+          }
         }
       )
     );
@@ -433,8 +461,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setFirestoreTestimonials(items);
           if (items.length > 0) setHasFirestoreContent(true);
         },
-        (error) => {
-          console.warn('Live testimonials unavailable; using built-in defaults.', error);
+        () => {
+          if (import.meta.env.DEV) {
+            console.warn('Live testimonials unavailable; using built-in defaults.');
+          }
         }
       )
     );
@@ -454,8 +484,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             if (d.id === 'settings') setFirestoreSettings(data as SettingsContent);
           });
         },
-        (error) => {
-          console.warn('Live site content unavailable; using built-in defaults.', error);
+        () => {
+          if (import.meta.env.DEV) {
+            console.warn('Live site content unavailable; using built-in defaults.');
+          }
         }
       )
     );
@@ -471,8 +503,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             }));
             setMediaAssets(items);
           },
-          (error) => {
-            console.warn('Unable to subscribe to media assets:', error);
+          () => {
+            if (import.meta.env.DEV) {
+              console.warn('Unable to subscribe to media assets.');
+            }
           }
         )
       );
@@ -487,8 +521,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             }));
             setEnquiries(items);
           },
-          (error) => {
-            console.warn('Unable to subscribe to enquiries:', error);
+          () => {
+            if (import.meta.env.DEV) {
+              console.warn('Unable to subscribe to enquiries.');
+            }
           }
         )
       );
@@ -522,8 +558,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               }));
               setBackupAdmins(items);
             },
-            (error) => {
-              console.warn('Unable to subscribe to backup admin list:', error);
+            () => {
+              if (import.meta.env.DEV) {
+                console.warn('Unable to subscribe to backup admin list.');
+              }
             }
           )
         );
@@ -545,7 +583,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setAuthError(null);
     setAuthErrorCode(null);
     if (!isFirebaseConfigured || !auth || !db) {
-      setAuthError('Studio authentication is unavailable because Firebase is not connected in this deployment.');
+      setAuthError('Unable to sign in right now. Please contact support.');
       return;
     }
     try {
@@ -576,7 +614,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setAuthError(null);
     setAuthErrorCode(null);
     if (!isFirebaseConfigured || !auth) {
-      setAuthError('Studio authentication is unavailable because Firebase is not connected in this deployment.');
+      setAuthError('Unable to sign in right now. Please contact support.');
       return;
     }
     try {
@@ -658,22 +696,26 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (backupAdmins.length === 0) {
         throw new Error('Add at least one authorized backup email first so Studio CMS remains accessible.');
       }
+      const trimmedCode = code.trim();
+      if (trimmedCode.length < MIN_SECURITY_CODE_LENGTH) {
+        throw new Error('Security code must be at least 6 characters.');
+      }
       const ref = doc(db, 'accessConfig', 'primaryOwner');
       try {
         const snap = await getDoc(ref);
-        const existingHash = snap.exists()
-          ? (snap.data() as PrimaryOwnerConfig).codeHash || DEFAULT_OWNER_CODE_HASH
-          : DEFAULT_OWNER_CODE_HASH;
-        const providedHash = await sha256Hex(code.trim());
-        if (providedHash !== existingHash) {
+        const existingHash = snap.exists() ? (snap.data() as PrimaryOwnerConfig).codeHash : undefined;
+        const providedHash = await sha256Hex(trimmedCode);
+
+        if (existingHash && providedHash !== existingHash) {
           throw new Error('Invalid security code. Enter the correct owner security code to delist.');
         }
 
+        const effectiveHash = existingHash || providedHash;
         const actor = user.email.trim().toLowerCase().slice(0, 160);
         if (snap.exists()) {
           await updateDoc(ref, {
             delisted: true,
-            codeHash: existingHash,
+            codeHash: effectiveHash,
             updatedBy: actor,
             delistedAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -682,7 +724,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           await setDoc(ref, {
             primaryEmail: ADMIN_EMAIL.toLowerCase(),
             delisted: true,
-            codeHash: existingHash,
+            codeHash: effectiveHash,
             updatedBy: actor,
             delistedAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -695,7 +737,11 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           `Primary owner email (${ADMIN_EMAIL}) has been delisted. Sign in with one of your authorized backup emails to continue managing Studio CMS or to re-list the primary email.`
         );
       } catch (error) {
-        if (error instanceof Error && error.message.startsWith('Invalid security code')) {
+        if (
+          error instanceof Error &&
+          (error.message.startsWith('Invalid security code') ||
+            error.message.startsWith('Security code must'))
+        ) {
           throw error;
         }
         handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner');
@@ -712,39 +758,35 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!isAdmin || !user?.email) {
         throw new Error('You must be signed in as an authorized administrator.');
       }
+      const trimmedCode = code.trim();
       const ref = doc(db, 'accessConfig', 'primaryOwner');
       try {
         const snap = await getDoc(ref);
-        const existingHash = snap.exists()
-          ? (snap.data() as PrimaryOwnerConfig).codeHash || DEFAULT_OWNER_CODE_HASH
-          : DEFAULT_OWNER_CODE_HASH;
-        const providedHash = await sha256Hex(code.trim());
+        const existingHash = snap.exists() ? (snap.data() as PrimaryOwnerConfig).codeHash : undefined;
+        if (!existingHash) {
+          throw new Error('No owner security code is configured. Use Forgot Code Recovery to generate a new code.');
+        }
+        const providedHash = await sha256Hex(trimmedCode);
         if (providedHash !== existingHash) {
           throw new Error('Invalid security code. Enter the correct owner security code to re-list.');
         }
 
         const actor = user.email.trim().toLowerCase().slice(0, 160);
-        if (snap.exists()) {
-          await updateDoc(ref, {
-            delisted: false,
-            updatedBy: actor,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await setDoc(ref, {
-            primaryEmail: ADMIN_EMAIL.toLowerCase(),
-            delisted: false,
-            codeHash: existingHash,
-            updatedBy: actor,
-            updatedAt: serverTimestamp(),
-          });
-        }
+        await updateDoc(ref, {
+          delisted: false,
+          updatedBy: actor,
+          updatedAt: serverTimestamp(),
+        });
         setPrimaryDelisted(false);
         if (actor === ADMIN_EMAIL.toLowerCase()) {
           setIsOwner(true);
         }
       } catch (error) {
-        if (error instanceof Error && error.message.startsWith('Invalid security code')) {
+        if (
+          error instanceof Error &&
+          (error.message.startsWith('Invalid security code') ||
+            error.message.startsWith('No owner security code'))
+        ) {
           throw error;
         }
         handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner');
@@ -899,6 +941,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!isFirebaseConfigured || !db) {
         throw new Error('Studio CMS database is not connected in this environment.');
       }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
       const path = `projects/${project.id}`;
       try {
         const { id, ...fields } = project;
@@ -956,126 +1001,168 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
       }
     },
-    []
+    [isAdmin, user]
   );
 
-  const deleteProject = useCallback(async (id: string) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    try {
-      await deleteDoc(doc(db, 'projects', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `projects/${id}`);
-    }
-  }, []);
+  const deleteProject = useCallback(
+    async (id: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      try {
+        await deleteDoc(doc(db, 'projects', id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `projects/${id}`);
+      }
+    },
+    [isAdmin, user]
+  );
 
-  const saveCategory = useCallback(async (category: Omit<CategoryItem, 'updatedAt'>) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    const path = `categories/${category.id}`;
-    try {
-      const ref = doc(db, 'categories', category.id);
-      await setDoc(
-        ref,
-        {
-          name: category.name.trim().slice(0, 80),
-          slug: category.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 80),
-          description: (category.description ?? '').trim().slice(0, 300),
-          sortOrder: Number(category.sortOrder) || 0,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
-    }
-  }, []);
+  const saveCategory = useCallback(
+    async (category: Omit<CategoryItem, 'updatedAt'>) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      const path = `categories/${category.id}`;
+      try {
+        const ref = doc(db, 'categories', category.id);
+        await setDoc(
+          ref,
+          {
+            name: category.name.trim().slice(0, 80),
+            slug: category.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 80),
+            description: (category.description ?? '').trim().slice(0, 300),
+            sortOrder: Number(category.sortOrder) || 0,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    [isAdmin, user]
+  );
 
-  const deleteCategory = useCallback(async (id: string) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    try {
-      await deleteDoc(doc(db, 'categories', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `categories/${id}`);
-    }
-  }, []);
+  const deleteCategory = useCallback(
+    async (id: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      try {
+        await deleteDoc(doc(db, 'categories', id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `categories/${id}`);
+      }
+    },
+    [isAdmin, user]
+  );
 
-  const saveService = useCallback(async (service: Omit<ServiceItem, 'updatedAt'>) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    const path = `services/${service.id}`;
-    try {
-      const ref = doc(db, 'services', service.id);
-      await setDoc(
-        ref,
-        {
-          title: service.title.trim().slice(0, 120),
-          description: service.description.trim().slice(0, 1200),
-          imageUrl: sanitizeImageUrl(service.imageUrl).slice(0, 2000),
-          iconName: (service.iconName ?? 'Layers').trim().slice(0, 60),
-          sortOrder: Number(service.sortOrder) || 0,
-          visible: Boolean(service.visible),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
-    }
-  }, []);
+  const saveService = useCallback(
+    async (service: Omit<ServiceItem, 'updatedAt'>) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      const path = `services/${service.id}`;
+      try {
+        const ref = doc(db, 'services', service.id);
+        await setDoc(
+          ref,
+          {
+            title: service.title.trim().slice(0, 120),
+            description: service.description.trim().slice(0, 1200),
+            imageUrl: sanitizeImageUrl(service.imageUrl).slice(0, 2000),
+            iconName: (service.iconName ?? 'Layers').trim().slice(0, 60),
+            sortOrder: Number(service.sortOrder) || 0,
+            visible: Boolean(service.visible),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    [isAdmin, user]
+  );
 
-  const deleteService = useCallback(async (id: string) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    try {
-      await deleteDoc(doc(db, 'services', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `services/${id}`);
-    }
-  }, []);
+  const deleteService = useCallback(
+    async (id: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      try {
+        await deleteDoc(doc(db, 'services', id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `services/${id}`);
+      }
+    },
+    [isAdmin, user]
+  );
 
-  const saveTestimonial = useCallback(async (testimonial: Omit<TestimonialItem, 'updatedAt'>) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    const path = `testimonials/${testimonial.id}`;
-    try {
-      const ref = doc(db, 'testimonials', testimonial.id);
-      await setDoc(
-        ref,
-        {
-          quote: testimonial.quote.trim().slice(0, 600),
-          authorName: testimonial.authorName.trim().slice(0, 100),
-          authorRole: testimonial.authorRole.trim().slice(0, 120),
-          company: (testimonial.company ?? '').trim().slice(0, 120),
-          projectTitle: (testimonial.projectTitle ?? '').trim().slice(0, 120),
-          sortOrder: Number(testimonial.sortOrder) || 0,
-          visible: Boolean(testimonial.visible),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
-    }
-  }, []);
+  const saveTestimonial = useCallback(
+    async (testimonial: Omit<TestimonialItem, 'updatedAt'>) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      const path = `testimonials/${testimonial.id}`;
+      try {
+        const ref = doc(db, 'testimonials', testimonial.id);
+        await setDoc(
+          ref,
+          {
+            quote: testimonial.quote.trim().slice(0, 600),
+            authorName: testimonial.authorName.trim().slice(0, 100),
+            authorRole: testimonial.authorRole.trim().slice(0, 120),
+            company: (testimonial.company ?? '').trim().slice(0, 120),
+            projectTitle: (testimonial.projectTitle ?? '').trim().slice(0, 120),
+            sortOrder: Number(testimonial.sortOrder) || 0,
+            visible: Boolean(testimonial.visible),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    [isAdmin, user]
+  );
 
-  const deleteTestimonial = useCallback(async (id: string) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    try {
-      await deleteDoc(doc(db, 'testimonials', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `testimonials/${id}`);
-    }
-  }, []);
+  const deleteTestimonial = useCallback(
+    async (id: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      try {
+        await deleteDoc(doc(db, 'testimonials', id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `testimonials/${id}`);
+      }
+    },
+    [isAdmin, user]
+  );
 
   const saveSiteContent = useCallback(
     async (
@@ -1084,6 +1171,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     ) => {
       if (!isFirebaseConfigured || !db) {
         throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
       }
       const path = `siteContent/${docId}`;
       try {
@@ -1139,42 +1229,54 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
-    []
+    [isAdmin, user]
   );
 
-  const saveMediaRecord = useCallback(async (asset: Omit<MediaAssetItem, 'createdAt'>) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    const path = `media/${asset.id}`;
-    try {
-      const { id, ...rest } = asset;
-      await setDoc(doc(db, 'media', id), {
-        name: rest.name.trim().slice(0, 180),
-        url: sanitizeImageUrl(rest.url).slice(0, 2000),
-        storagePath: (rest.storagePath ?? '').trim().slice(0, 500),
-        mimeType: rest.mimeType.trim().slice(0, 100),
-        sizeBytes: Number(rest.sizeBytes) || 0,
-        alt: (rest.alt ?? '').trim().slice(0, 300),
-        folder: (rest.folder ?? 'General').trim().slice(0, 80),
-        uploadedBy: rest.uploadedBy,
-        createdAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, path);
-    }
-  }, []);
+  const saveMediaRecord = useCallback(
+    async (asset: Omit<MediaAssetItem, 'createdAt'>) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      const path = `media/${asset.id}`;
+      try {
+        const { id, ...rest } = asset;
+        await setDoc(doc(db, 'media', id), {
+          name: rest.name.trim().slice(0, 180),
+          url: sanitizeImageUrl(rest.url).slice(0, 2000),
+          storagePath: (rest.storagePath ?? '').trim().slice(0, 500),
+          mimeType: rest.mimeType.trim().slice(0, 100),
+          sizeBytes: Number(rest.sizeBytes) || 0,
+          alt: (rest.alt ?? '').trim().slice(0, 300),
+          folder: (rest.folder ?? 'General').trim().slice(0, 80),
+          uploadedBy: user.uid,
+          createdAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    [isAdmin, user]
+  );
 
-  const deleteMediaRecord = useCallback(async (id: string) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    try {
-      await deleteDoc(doc(db, 'media', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `media/${id}`);
-    }
-  }, []);
+  const deleteMediaRecord = useCallback(
+    async (id: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      try {
+        await deleteDoc(doc(db, 'media', id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `media/${id}`);
+      }
+    },
+    [isAdmin, user]
+  );
 
   const submitEnquiry = useCallback(
     async (payload: {
@@ -1189,15 +1291,24 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           'Unable to submit the enquiry form right now. Please reach out directly via email or WhatsApp.'
         );
       }
+      if (
+        containsDangerousMarkup(payload.name) ||
+        containsDangerousMarkup(payload.email) ||
+        containsDangerousMarkup(payload.projectType) ||
+        containsDangerousMarkup(payload.budgetRange) ||
+        containsDangerousMarkup(payload.description)
+      ) {
+        throw new Error('Form fields cannot contain HTML tags or script code.');
+      }
       const id = `enq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const path = `enquiries/${id}`;
       try {
         await setDoc(doc(db, 'enquiries', id), {
-          name: payload.name.trim().slice(0, 120),
-          email: payload.email.trim().slice(0, 160),
-          projectType: payload.projectType.trim().slice(0, 120),
-          budgetRange: payload.budgetRange.trim().slice(0, 120),
-          description: payload.description.trim().slice(0, 3000),
+          name: sanitizePlainText(payload.name).trim().slice(0, 120),
+          email: sanitizePlainText(payload.email).trim().slice(0, 160),
+          projectType: sanitizePlainText(payload.projectType).trim().slice(0, 120),
+          budgetRange: sanitizePlainText(payload.budgetRange).trim().slice(0, 120),
+          description: sanitizePlainText(payload.description).trim().slice(0, 3000),
           status: 'new',
           createdAt: serverTimestamp(),
         });
@@ -1213,25 +1324,34 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!isFirebaseConfigured || !db) {
         throw new Error('Studio CMS database is not connected in this environment.');
       }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
       try {
         await updateDoc(doc(db, 'enquiries', id), { status });
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `enquiries/${id}`);
       }
     },
-    []
+    [isAdmin, user]
   );
 
-  const deleteEnquiry = useCallback(async (id: string) => {
-    if (!isFirebaseConfigured || !db) {
-      throw new Error('Studio CMS database is not connected in this environment.');
-    }
-    try {
-      await deleteDoc(doc(db, 'enquiries', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `enquiries/${id}`);
-    }
-  }, []);
+  const deleteEnquiry = useCallback(
+    async (id: string) => {
+      if (!isFirebaseConfigured || !db) {
+        throw new Error('Studio CMS database is not connected in this environment.');
+      }
+      if (!isAdmin || !user) {
+        throw new Error('Unauthorized: Studio admin authentication required.');
+      }
+      try {
+        await deleteDoc(doc(db, 'enquiries', id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `enquiries/${id}`);
+      }
+    },
+    [isAdmin, user]
+  );
 
   // Merge Firestore live records with initial showcase defaults if Firestore hasn't been seeded yet
   const projects = useMemo(

@@ -1,31 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
-import gsap from 'gsap';
 import { usePortfolio } from '../context/PortfolioContext';
 import { BrandMark } from './BrandMark';
 
 export const NavigationHub: React.FC = () => {
   const { homeContent } = usePortfolio();
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced || !containerRef.current) return;
-
-    const ctx = gsap.context(() => {
-      gsap.from('.nav-hub-row', {
-        y: 22,
-        opacity: 0,
-        duration: 0.65,
-        stagger: 0.08,
-        ease: 'power3.out',
-        clearProps: 'transform,opacity',
-      });
-    }, containerRef);
-
-    return () => ctx.revert();
-  }, []);
 
   const items = [
     {
@@ -57,7 +37,6 @@ export const NavigationHub: React.FC = () => {
   return (
     <section
       id="navigation-hub"
-      ref={containerRef}
       className="max-w-7xl mx-auto px-6 py-20 sm:py-28 border-t border-[#690000]/15 dark:border-[#AA0000]/25"
     >
       {/* Featured Brand Identity Lockup */}
