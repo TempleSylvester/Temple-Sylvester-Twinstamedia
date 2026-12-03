@@ -53,19 +53,31 @@ function parseEnvConfig(raw: unknown): Partial<FirebaseAppletConfig> {
   }
 }
 
-function resolveAuthDomain(configuredDomain: string, fallbackProjectId: string): string {
-  const useSameOrigin =
-    cleanEnvValue(import.meta.env.VITE_FIREBASE_SAME_ORIGIN_AUTH).toLowerCase() === 'true';
+const DEFAULT_PRODUCTION_AUTH_PROXY = 'temple-sylvester-twinstamedia.vercel.app';
 
-  if (
-    useSameOrigin &&
-    typeof window !== 'undefined' &&
-    window.location.protocol === 'https:' &&
-    window.location.hostname !== 'localhost' &&
-    window.location.hostname !== '127.0.0.1' &&
-    !window.location.hostname.endsWith('.run.app')
-  ) {
-    return window.location.host;
+function resolveAuthDomain(configuredDomain: string, fallbackProjectId: string): string {
+  const sameOriginFlag = cleanEnvValue(import.meta.env.VITE_FIREBASE_SAME_ORIGIN_AUTH).toLowerCase();
+  const sameOriginDisabled = sameOriginFlag === 'false' || sameOriginFlag === '0';
+  const explicitProxyHost = normalizeHost(import.meta.env.VITE_FIREBASE_AUTH_PROXY_DOMAIN);
+
+  if (!sameOriginDisabled && typeof window !== 'undefined' && window.location.protocol === 'https:') {
+    const hostname = window.location.hostname.toLowerCase();
+
+    if (hostname.endsWith('.run.app')) {
+      if (explicitProxyHost) {
+        return explicitProxyHost;
+      }
+      if (fallbackProjectId.toLowerCase() === 'temple-sylvester') {
+        return DEFAULT_PRODUCTION_AUTH_PROXY;
+      }
+    } else if (
+      hostname !== 'localhost' &&
+      hostname !== '127.0.0.1' &&
+      !hostname.endsWith('.firebaseapp.com') &&
+      !hostname.endsWith('.web.app')
+    ) {
+      return window.location.host;
+    }
   }
 
   return configuredDomain || (fallbackProjectId ? `${fallbackProjectId}.firebaseapp.com` : '');

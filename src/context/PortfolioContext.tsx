@@ -102,12 +102,16 @@ function formatAuthError(err: unknown): { code: string; message: string } {
           ? 'Sign-in was blocked in this preview window. Please open Studio Admin in a new browser tab to sign in.'
           : 'Your browser blocked the sign-in window. Please allow pop-ups or use the alternate sign-in option below.',
       };
-    case 'auth/unauthorized-domain':
+    case 'auth/unauthorized-domain': {
+      const currentHost =
+        typeof window !== 'undefined' && window.location.hostname
+          ? ` ("${window.location.hostname}")`
+          : '';
       return {
         code,
-        message:
-          'Unable to sign in from this web address. Add this domain under Firebase Console → Authentication → Settings → Authorized domains.',
+        message: `This web address${currentHost} is not authorized yet. Add it under Firebase Console → Authentication → Settings → Authorized domains.`,
       };
+    }
     case 'auth/popup-closed-by-user':
       return {
         code,
