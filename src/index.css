@@ -158,26 +158,26 @@
   background: #AA0000;
 }
 
-/* Theme-aware borderless elliptical feather mask for hero video integration */
+/* Theme-aware borderless elliptical cosine-eased alpha mask for seamless hero blending */
 .hero-video-feather-mask {
-  -webkit-mask-image: radial-gradient(
-    ellipse 50% 50% at 50% 50%,
-    var(--hero-mask-fade) 50%,
-    rgba(var(--hero-mask-fade-rgb), 0.9) 63%,
-    rgba(var(--hero-mask-fade-rgb), 0.58) 76%,
-    rgba(var(--hero-mask-fade-rgb), 0.22) 87%,
-    rgba(var(--hero-mask-fade-rgb), 0.04) 94%,
-    rgba(var(--hero-mask-fade-rgb), 0) 99%
+  --hero-radial-mask: radial-gradient(
+    ellipse 49% 49% at 50% 50%,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 1) 46%,
+    rgba(0, 0, 0, 0.984) 50%,
+    rgba(0, 0, 0, 0.924) 55%,
+    rgba(0, 0, 0, 0.831) 60%,
+    rgba(0, 0, 0, 0.701) 65%,
+    rgba(0, 0, 0, 0.547) 70%,
+    rgba(0, 0, 0, 0.391) 75%,
+    rgba(0, 0, 0, 0.247) 80%,
+    rgba(0, 0, 0, 0.135) 85%,
+    rgba(0, 0, 0, 0.047) 90%,
+    rgba(0, 0, 0, 0.009) 94%,
+    rgba(0, 0, 0, 0) 97.5%
   );
-  mask-image: radial-gradient(
-    ellipse 50% 50% at 50% 50%,
-    var(--hero-mask-fade) 50%,
-    rgba(var(--hero-mask-fade-rgb), 0.9) 63%,
-    rgba(var(--hero-mask-fade-rgb), 0.58) 76%,
-    rgba(var(--hero-mask-fade-rgb), 0.22) 87%,
-    rgba(var(--hero-mask-fade-rgb), 0.04) 94%,
-    rgba(var(--hero-mask-fade-rgb), 0) 99%
-  );
+  -webkit-mask-image: var(--hero-radial-mask);
+  mask-image: var(--hero-radial-mask);
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
   -webkit-mask-position: center;

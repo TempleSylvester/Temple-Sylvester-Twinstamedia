@@ -73,27 +73,27 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
   return (
     <section
       aria-label="Studio hero showcase"
-      className="relative min-h-[calc(100dvh-4rem)] w-full flex flex-col items-center justify-center px-4 sm:px-6 py-6 sm:py-8 overflow-hidden"
+      className="relative min-h-[calc(100dvh-4rem)] w-full flex flex-col items-center justify-center px-4 sm:px-6 py-6 sm:py-8 overflow-x-clip"
     >
-      {/* Full-hero adaptive ambient backing uniting Light (#FAF6F6) & Dark (#0D0000 / #170000) themes */}
+      {/* Full-hero adaptive ambient backing uniting Light (#FAF6F6) & Dark (#0D0000 / #170000) themes with zero hard outer boundary */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 -z-10"
       >
-        {/* Dark Mode ambient halo */}
+        {/* Dark Mode wide crimson ambient glow */}
         <div
           className="absolute inset-0 opacity-0 dark:opacity-100"
           style={{
             background:
-              'radial-gradient(ellipse 74% 66% at 50% 48%, rgba(170, 0, 0, 0.2) 0%, rgba(105, 0, 0, 0.14) 36%, rgba(23, 0, 0, 0.5) 68%, rgba(13, 0, 0, 0) 94%)',
+              'radial-gradient(ellipse 68% 60% at 50% 48%, rgba(170, 0, 0, 0.18) 0%, rgba(105, 0, 0, 0.11) 34%, rgba(60, 0, 0, 0.05) 58%, rgba(13, 0, 0, 0) 82%)',
           }}
         />
-        {/* Light Mode soft off-white & neutral ambient aura matching the Light hero video */}
+        {/* Light Mode soft neutral bridge aura fading smoothly to transparent */}
         <div
           className="absolute inset-0 opacity-100 dark:opacity-0"
           style={{
             background:
-              'radial-gradient(ellipse 72% 64% at 50% 48%, rgba(235, 232, 226, 0.45) 0%, rgba(245, 241, 238, 0.25) 45%, rgba(250, 246, 246, 0) 80%)',
+              'radial-gradient(ellipse 68% 60% at 50% 48%, rgba(236, 234, 228, 0.38) 0%, rgba(243, 239, 235, 0.2) 38%, rgba(250, 246, 246, 0.06) 62%, rgba(250, 246, 246, 0) 82%)',
           }}
         />
       </div>
@@ -103,10 +103,13 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
         <BrandMark size="sm" />
       </div>
 
-      {/* Borderless Non-Interactive 16:9 Video Stage with Theme-Exclusive Assets & Instant Playback */}
-      <div className="relative flex-1 w-full max-w-6xl mx-auto flex items-center justify-center">
-        <div className="relative w-full aspect-video max-h-[75dvh]">
-          {/* Feathered Video Layer preserving original 16:9 proportions, quality, and theme exclusivity */}
+      {/* Borderless Non-Interactive Exact-16:9 Stage with Wide Radial Alpha Feathering */}
+      <div className="relative flex-1 w-full mx-auto flex items-center justify-center">
+        <div
+          className="relative w-full aspect-video mx-auto"
+          style={{ maxWidth: 'min(72rem, calc(74dvh * 16 / 9))' }}
+        >
+          {/* Smooth cosine-eased radial alpha mask preserving crisp 100% center visibility */}
           <div className="relative w-full h-full hero-video-feather-mask">
             {/* Dark Mode Exclusive Hero Video */}
             {!darkError && (
@@ -124,7 +127,7 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
                 tabIndex={-1}
                 disablePictureInPicture
                 onError={() => setDarkError(true)}
-                className={`absolute inset-0 w-full h-full object-contain pointer-events-none select-none block ${
+                className={`absolute inset-0 w-full h-full object-cover pointer-events-none select-none block ${
                   isDark ? activeTransition : inactiveTransition
                 }`}
               />
@@ -146,7 +149,7 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
                 tabIndex={-1}
                 disablePictureInPicture
                 onError={() => setLightError(true)}
-                className={`absolute inset-0 w-full h-full object-contain pointer-events-none select-none block ${
+                className={`absolute inset-0 w-full h-full object-cover pointer-events-none select-none block ${
                   !isDark ? activeTransition : inactiveTransition
                 }`}
               />
@@ -160,54 +163,6 @@ export const LandingIntro: React.FC<LandingIntroProps> = ({ onEnterPortfolio }) 
                 </p>
               </div>
             )}
-          </div>
-
-          {/* Dark Mode Adaptive Edge-Fading Overlays (#0D0000 / #170000 / #690000) */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-4 opacity-0 dark:opacity-100"
-          >
-            {/* Radial vignette blending outer video halo into deep near-black crimson */}
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  'radial-gradient(ellipse 51% 51% at 50% 50%, rgba(13, 0, 0, 0) 52%, rgba(23, 0, 0, 0.34) 68%, rgba(13, 0, 0, 0.82) 84%, #0D0000 96%)',
-              }}
-            />
-            {/* Top, bottom, and lateral edge dissolves */}
-            <div className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-[#0D0000] via-[#0D0000]/45 to-transparent" />
-            <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0D0000] via-[#0D0000]/55 to-transparent" />
-            <div className="absolute inset-y-0 left-0 w-16 bg-gradient-to-r from-[#0D0000] via-[#0D0000]/45 to-transparent" />
-            <div className="absolute inset-y-0 right-0 w-16 bg-gradient-to-l from-[#0D0000] via-[#0D0000]/45 to-transparent" />
-          </div>
-
-          {/* Light Mode Adaptive Edge-Fading Overlays (Off-white studio blend into #FAF6F6) */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-4 opacity-100 dark:opacity-0"
-          >
-            {/* Subtle neutral off-white bridge connecting video studio tone (#ECEAE4) with alabaster canvas */}
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  'radial-gradient(ellipse 52% 52% at 50% 50%, rgba(236, 234, 228, 0) 48%, rgba(236, 234, 228, 0.24) 64%, rgba(250, 246, 246, 0) 84%)',
-              }}
-            />
-            {/* Smooth white / off-white vignette melting outer corners & rim seamlessly into #FAF6F6 */}
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  'radial-gradient(ellipse 51% 51% at 50% 50%, rgba(250, 246, 246, 0) 50%, rgba(246, 243, 240, 0.34) 65%, rgba(250, 246, 246, 0.8) 79%, rgba(250, 246, 246, 0.96) 90%, #FAF6F6 97%)',
-              }}
-            />
-            {/* Multi-directional perimeter fades eliminating any rectangular silhouette */}
-            <div className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-[#FAF6F6] via-[#FAF6F6]/60 to-transparent" />
-            <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#FAF6F6] via-[#FAF6F6]/65 to-transparent" />
-            <div className="absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-[#FAF6F6] via-[#FAF6F6]/55 to-transparent" />
-            <div className="absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-[#FAF6F6] via-[#FAF6F6]/55 to-transparent" />
           </div>
         </div>
       </div>
