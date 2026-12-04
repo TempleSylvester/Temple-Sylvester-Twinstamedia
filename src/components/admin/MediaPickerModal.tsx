@@ -5,8 +5,10 @@ import {
   deleteImageFromStorage,
   isCloudinaryConfigured,
   isUploadCancelledError,
+  runWithConcurrency,
   uploadImageToStorage,
   validateImageFile,
+  warmUpUploadSession,
 } from '../../lib/storageUpload';
 import { sanitizeImageUrl } from '../../lib/urlSafety';
 import { MediaAssetItem } from '../../types/portfolio';
@@ -63,6 +65,9 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
   }, [projects]);
 
   useEffect(() => {
+    if (isOpen && user) {
+      warmUpUploadSession(defaultFolder);
+    }
     if (!isOpen) {
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
@@ -79,7 +84,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
       setConfirmBulkDelete(false);
       setBulkDeleting(false);
     }
-  }, [isOpen]);
+  }, [isOpen, user, defaultFolder]);
 
   useEffect(() => {
     return () => {
@@ -163,65 +168,100 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
     setUploading(true);
     setProgress(0);
 
-    const uploadedUrls: string[] = [];
+    const orderedUrls: Array<string | undefined> = new Array(filesToUpload.length);
+    const fileProgress = new Array(filesToUpload.length).fill(0);
     const failures: string[] = [];
+    let completedCount = 0;
     let wasCancelled = false;
 
+    const updateAggregateProgress = () => {
+      const sum = fileProgress.reduce((acc, val) => acc + val, 0);
+      setProgress(Math.round(sum / filesToUpload.length));
+    };
+
+    setUploadStatus({ current: 1, total: filesToUpload.length });
+
     try {
-      for (let i = 0; i < filesToUpload.length; i++) {
-        if (controller.signal.aborted) {
-          wasCancelled = true;
-          break;
-        }
-
-        const file = filesToUpload[i];
-        setUploadStatus({ current: i + 1, total: filesToUpload.length });
-        setProgress(0);
-
-        const validationError = validateImageFile(file);
-        if (validationError) {
-          failures.push(`${file.name}: ${validationError}`);
-          continue;
-        }
-
-        try {
-          const uploaded = await uploadImageToStorage(
-            file,
-            defaultFolder,
-            setProgress,
-            controller.signal
-          );
+      await runWithConcurrency(
+        filesToUpload,
+        4,
+        async (file, index) => {
           if (controller.signal.aborted) {
             wasCancelled = true;
-            break;
+            return;
           }
-          const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-          await saveMediaRecord({
-            id,
-            name: uploaded.name,
-            url: uploaded.url,
-            storagePath: uploaded.storagePath,
-            mimeType: uploaded.mimeType,
-            sizeBytes: uploaded.sizeBytes,
-            alt: uploaded.name.replace(/\.[^.]+$/, ''),
-            folder: defaultFolder,
-            uploadedBy: user.uid,
-          });
-          uploadedUrls.push(uploaded.url);
-        } catch (err) {
-          if (isUploadCancelledError(err) || controller.signal.aborted) {
-            wasCancelled = true;
-            break;
+
+          const validationError = validateImageFile(file);
+          if (validationError) {
+            failures.push(`${file.name}: ${validationError}`);
+            fileProgress[index] = 100;
+            completedCount++;
+            setUploadStatus({
+              current: Math.min(completedCount + 1, filesToUpload.length),
+              total: filesToUpload.length,
+            });
+            updateAggregateProgress();
+            return;
           }
-          failures.push(
-            `${file.name}: ${
-              err instanceof Error
-                ? err.message
-                : 'Unable to upload this image right now.'
-            }`
-          );
-        }
+
+          try {
+            const uploaded = await uploadImageToStorage(
+              file,
+              defaultFolder,
+              (pct) => {
+                fileProgress[index] = pct;
+                updateAggregateProgress();
+              },
+              controller.signal
+            );
+            if (controller.signal.aborted) {
+              wasCancelled = true;
+              return;
+            }
+            const id = `media-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`;
+            await saveMediaRecord({
+              id,
+              name: uploaded.name,
+              url: uploaded.url,
+              storagePath: uploaded.storagePath,
+              mimeType: uploaded.mimeType,
+              sizeBytes: uploaded.sizeBytes,
+              alt: uploaded.name.replace(/\.[^.]+$/, ''),
+              folder: defaultFolder,
+              uploadedBy: user.uid,
+            });
+            orderedUrls[index] = uploaded.url;
+            fileProgress[index] = 100;
+          } catch (err) {
+            if (isUploadCancelledError(err) || controller.signal.aborted) {
+              wasCancelled = true;
+              return;
+            }
+            fileProgress[index] = 100;
+            failures.push(
+              `${file.name}: ${
+                err instanceof Error
+                  ? err.message
+                  : 'Unable to upload this image right now.'
+              }`
+            );
+          } finally {
+            completedCount++;
+            setUploadStatus({
+              current: Math.min(completedCount + 1, filesToUpload.length),
+              total: filesToUpload.length,
+            });
+            updateAggregateProgress();
+          }
+        },
+        controller.signal
+      );
+
+      if (controller.signal.aborted) {
+        wasCancelled = true;
       }
+
+      const uploadedUrls = orderedUrls.filter((u): u is string => Boolean(u));
 
       if (wasCancelled) {
         if (uploadedUrls.length > 0) {

@@ -3,7 +3,11 @@ import { sanitizeImageUrl } from './urlSafety';
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const INACTIVITY_STALL_TIMEOUT_MS = 600000; // 10 minutes with zero transfer progress
+const FAST_OPTIMIZE_MIN_BYTES = 350 * 1024; // Files <= 350 KB upload directly with zero CPU delay
+const FAST_OPTIMIZE_MAX_EDGE = 2560; // Crisp 2.5K/Retina max dimension for rapid portfolio uploads
+const FAST_OPTIMIZE_QUALITY = 0.86;
 const CLOUDINARY_FALLBACK_TARGET_BYTES = 9.5 * 1024 * 1024;
+const SIGNATURE_CACHE_TTL_MS = 15 * 60 * 1000; // Cloudinary signed timestamps remain valid for 1 hour
 
 function cleanEnvValue(value: unknown): string {
   return typeof value === 'string' ? value.trim().replace(/^["']|["']$/g, '') : '';
@@ -34,6 +38,16 @@ interface SignedUploadParams {
   folder: string;
   allowedFormats?: string;
 }
+
+type SignatureCacheEntry =
+  | { status: 'signed'; data: SignedUploadParams; expiresAt: number }
+  | { status: 'not_configured'; expiresAt: number };
+
+const signatureCache = new Map<string, SignatureCacheEntry>();
+const signatureInFlight = new Map<
+  string,
+  Promise<{ status: 'signed'; data: SignedUploadParams } | { status: 'not_configured' }>
+>();
 
 function resolveImageMimeType(file: File): string {
   const rawType = (file.type || '').toLowerCase().trim();
@@ -107,17 +121,43 @@ export function isUploadCancelledError(err: unknown): boolean {
   );
 }
 
-async function requestServerSignature(
+class CloudinarySizeLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CloudinarySizeLimitError';
+  }
+}
+
+class CloudinarySignatureError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CloudinarySignatureError';
+  }
+}
+
+function isSizeLimitMessage(rawMessage?: string): boolean {
+  const lower = (rawMessage || '').toLowerCase();
+  return (
+    lower.includes('file size') ||
+    lower.includes('too large') ||
+    lower.includes('maximum is') ||
+    lower.includes('maximum file size') ||
+    lower.includes('exceeds maximum') ||
+    lower.includes('entity too large')
+  );
+}
+
+function isSignatureErrorMessage(rawMessage?: string): boolean {
+  const lower = (rawMessage || '').toLowerCase();
+  return lower.includes('invalid signature') || lower.includes('stale request');
+}
+
+async function fetchServerSignature(
   folderSlug: string,
   mimeType: string,
   sizeBytes: number,
-  idToken: string,
-  signal?: AbortSignal
+  idToken: string
 ): Promise<{ status: 'signed'; data: SignedUploadParams } | { status: 'not_configured' }> {
-  if (signal?.aborted) {
-    throw new UploadCancelledError();
-  }
-
   let response: Response;
   try {
     response = await fetch('/api/cloudinary-sign', {
@@ -127,17 +167,9 @@ async function requestServerSignature(
         Authorization: `Bearer ${idToken}`,
       },
       body: JSON.stringify({ folder: folderSlug, mimeType, sizeBytes }),
-      signal,
     });
-  } catch (err) {
-    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-      throw new UploadCancelledError();
-    }
+  } catch {
     return { status: 'not_configured' };
-  }
-
-  if (signal?.aborted) {
-    throw new UploadCancelledError();
   }
 
   if (response.status === 401 || response.status === 403) {
@@ -180,28 +212,77 @@ async function requestServerSignature(
   };
 }
 
-class CloudinarySizeLimitError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'CloudinarySizeLimitError';
+async function getCachedServerSignature(
+  uid: string,
+  folderSlug: string,
+  mimeType: string,
+  sizeBytes: number,
+  idToken: string,
+  signal?: AbortSignal
+): Promise<{ status: 'signed'; data: SignedUploadParams } | { status: 'not_configured' }> {
+  if (signal?.aborted) {
+    throw new UploadCancelledError();
   }
+
+  const cacheKey = `${uid}:${folderSlug}`;
+  const cached = signatureCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.status === 'signed'
+      ? { status: 'signed', data: cached.data }
+      : { status: 'not_configured' };
+  }
+
+  let inFlight = signatureInFlight.get(cacheKey);
+  if (!inFlight) {
+    inFlight = fetchServerSignature(folderSlug, mimeType, sizeBytes, idToken)
+      .then((result) => {
+        signatureCache.set(
+          cacheKey,
+          result.status === 'signed'
+            ? { status: 'signed', data: result.data, expiresAt: Date.now() + SIGNATURE_CACHE_TTL_MS }
+            : { status: 'not_configured', expiresAt: Date.now() + SIGNATURE_CACHE_TTL_MS }
+        );
+        return result;
+      })
+      .finally(() => {
+        signatureInFlight.delete(cacheKey);
+      });
+    signatureInFlight.set(cacheKey, inFlight);
+  }
+
+  const result = await inFlight;
+  if (signal?.aborted) {
+    throw new UploadCancelledError();
+  }
+  return result;
 }
 
-function isSizeLimitMessage(rawMessage?: string): boolean {
-  const lower = (rawMessage || '').toLowerCase();
-  return (
-    lower.includes('file size') ||
-    lower.includes('too large') ||
-    lower.includes('maximum is') ||
-    lower.includes('maximum file size') ||
-    lower.includes('exceeds maximum') ||
-    lower.includes('entity too large')
-  );
+/**
+ * Pre-warms Firebase token verification, backend signing endpoint, and signature cache
+ * while the user is browsing files so upload startup latency is near zero.
+ */
+export function warmUpUploadSession(folder: string): void {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) return;
+  const folderSlug = folder.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'general';
+  void currentUser
+    .getIdToken()
+    .then((idToken) =>
+      getCachedServerSignature(currentUser.uid, folderSlug, 'image/jpeg', 1024, idToken)
+    )
+    .catch(() => {
+      // Ignore background warm-up errors; actual upload will surface actionable errors if needed.
+    });
 }
 
 async function decodeImageForOptimization(
   file: File
-): Promise<{ width: number; height: number; draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void; release: () => void }> {
+): Promise<{
+  width: number;
+  height: number;
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+  release: () => void;
+}> {
   if (typeof createImageBitmap === 'function') {
     const bitmap = await createImageBitmap(file);
     return {
@@ -234,6 +315,89 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number):
   });
 }
 
+async function preOptimizeForFastUpload(
+  file: File,
+  mimeType: string,
+  signal?: AbortSignal
+): Promise<{ file: File; mimeType: string }> {
+  if (
+    typeof document === 'undefined' ||
+    mimeType === 'image/gif' ||
+    file.size <= FAST_OPTIMIZE_MIN_BYTES ||
+    signal?.aborted
+  ) {
+    return { file, mimeType };
+  }
+
+  let decoded: Awaited<ReturnType<typeof decodeImageForOptimization>> | null = null;
+  try {
+    decoded = await decodeImageForOptimization(file);
+    if (!decoded.width || !decoded.height) {
+      return { file, mimeType };
+    }
+    if (signal?.aborted) {
+      throw new UploadCancelledError();
+    }
+
+    const maxEdge = Math.max(decoded.width, decoded.height);
+    const scale = maxEdge > FAST_OPTIMIZE_MAX_EDGE ? FAST_OPTIMIZE_MAX_EDGE / maxEdge : 1;
+    const targetW = Math.max(1, Math.round(decoded.width * scale));
+    const targetH = Math.max(1, Math.round(decoded.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { file, mimeType };
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, targetW, targetH);
+    decoded.draw(ctx, targetW, targetH);
+
+    if (signal?.aborted) {
+      throw new UploadCancelledError();
+    }
+
+    let blob = await canvasToBlob(canvas, 'image/webp', FAST_OPTIMIZE_QUALITY);
+    if (!blob) {
+      blob = await canvasToBlob(canvas, 'image/jpeg', FAST_OPTIMIZE_QUALITY);
+    }
+
+    if (blob && blob.size > 0 && blob.size < file.size * 0.92) {
+      const finalMime = blob.type || 'image/webp';
+      const ext = finalMime === 'image/jpeg' ? 'jpg' : 'webp';
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+      const optimizedFile = new File([blob], `${baseName}.${ext}`, { type: finalMime });
+
+      if (optimizedFile.size <= CLOUDINARY_FALLBACK_TARGET_BYTES) {
+        return { file: optimizedFile, mimeType: finalMime };
+      }
+      // If a colossal image is still >9.5 MB after 2560px WebP, continue tightening below.
+    }
+
+    if (file.size <= CLOUDINARY_FALLBACK_TARGET_BYTES) {
+      return { file, mimeType };
+    }
+
+    const targetSized = await optimizeImageToTargetBytes(
+      file,
+      CLOUDINARY_FALLBACK_TARGET_BYTES,
+      signal
+    );
+    return targetSized ?? { file, mimeType };
+  } catch (err) {
+    if (isUploadCancelledError(err)) {
+      throw err;
+    }
+    return { file, mimeType };
+  } finally {
+    decoded?.release();
+  }
+}
+
 async function optimizeImageToTargetBytes(
   file: File,
   targetBytes: number,
@@ -264,6 +428,8 @@ async function optimizeImageToTargetBytes(
       const targetH = Math.max(1, Math.round(decoded.height * scale));
       canvas.width = targetW;
       canvas.height = targetH;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.clearRect(0, 0, targetW, targetH);
       decoded.draw(ctx, targetW, targetH);
 
@@ -292,6 +458,7 @@ async function optimizeImageToTargetBytes(
 function postCloudinaryFormData(
   cloudName: string,
   formData: FormData,
+  displayName: string,
   file: File,
   mimeType: string,
   onProgress?: (percent: number) => void,
@@ -365,7 +532,7 @@ function postCloudinaryFormData(
     }
 
     armStallTimer();
-    onProgress?.(5);
+    onProgress?.(12);
 
     xhr.upload.onloadstart = () => {
       if (!settled && !signal?.aborted) armStallTimer();
@@ -375,7 +542,7 @@ function postCloudinaryFormData(
       if (settled || signal?.aborted) return;
       armStallTimer();
       if (event.lengthComputable && event.total > 0 && onProgress) {
-        const pct = Math.max(5, Math.round((event.loaded / event.total) * 95));
+        const pct = Math.max(15, Math.round(15 + (event.loaded / event.total) * 80));
         onProgress(Math.min(pct, 95));
       }
     };
@@ -447,7 +614,7 @@ function postCloudinaryFormData(
         resolve({
           url: safeUrl,
           storagePath: parsed.public_id ? `cloudinary:${parsed.public_id}` : '',
-          name: file.name,
+          name: displayName,
           mimeType,
           sizeBytes: typeof parsed.bytes === 'number' ? parsed.bytes : file.size,
         });
@@ -460,6 +627,11 @@ function postCloudinaryFormData(
         return;
       }
 
+      if ((xhr.status === 400 || xhr.status === 401 || xhr.status === 403) && isSignatureErrorMessage(rawErrorMsg)) {
+        reject(new CloudinarySignatureError(formatCloudinaryError(rawErrorMsg)));
+        return;
+      }
+
       reject(new Error(formatCloudinaryError(rawErrorMsg)));
     };
 
@@ -468,11 +640,13 @@ function postCloudinaryFormData(
 }
 
 async function performSingleUpload(
+  displayName: string,
   file: File,
   mimeType: string,
   folderSlug: string,
   onProgress?: (percent: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  forceRefreshSignature = false
 ): Promise<UploadResult> {
   if (signal?.aborted) {
     throw new UploadCancelledError();
@@ -488,10 +662,19 @@ async function performSingleUpload(
     throw new UploadCancelledError();
   }
 
-  const sigResult = await requestServerSignature(folderSlug, mimeType, file.size, idToken, signal);
-  if (signal?.aborted) {
-    throw new UploadCancelledError();
+  const cacheKey = `${currentUser.uid}:${folderSlug}`;
+  if (forceRefreshSignature) {
+    signatureCache.delete(cacheKey);
   }
+
+  const sigResult = await getCachedServerSignature(
+    currentUser.uid,
+    folderSlug,
+    mimeType,
+    file.size,
+    idToken,
+    signal
+  );
 
   if (sigResult.status === 'signed') {
     const formData = new FormData();
@@ -503,14 +686,30 @@ async function performSingleUpload(
     if (sigResult.data.allowedFormats) {
       formData.append('allowed_formats', sigResult.data.allowedFormats);
     }
-    return postCloudinaryFormData(
-      sigResult.data.cloudName,
-      formData,
-      file,
-      mimeType,
-      onProgress,
-      signal
-    );
+    try {
+      return await postCloudinaryFormData(
+        sigResult.data.cloudName,
+        formData,
+        displayName,
+        file,
+        mimeType,
+        onProgress,
+        signal
+      );
+    } catch (err) {
+      if (!forceRefreshSignature && err instanceof CloudinarySignatureError && !signal?.aborted) {
+        return performSingleUpload(
+          displayName,
+          file,
+          mimeType,
+          folderSlug,
+          onProgress,
+          signal,
+          true
+        );
+      }
+      throw err;
+    }
   }
 
   if (!isCloudinaryConfigured) {
@@ -524,7 +723,15 @@ async function performSingleUpload(
   formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
   formData.append('folder', `twinstamedia/${folderSlug}`);
 
-  return postCloudinaryFormData(CLOUDINARY_CLOUD_NAME, formData, file, mimeType, onProgress, signal);
+  return postCloudinaryFormData(
+    CLOUDINARY_CLOUD_NAME,
+    formData,
+    displayName,
+    file,
+    mimeType,
+    onProgress,
+    signal
+  );
 }
 
 export async function uploadImageToStorage(
@@ -547,15 +754,30 @@ export async function uploadImageToStorage(
     throw new Error(validationError);
   }
 
-  const mimeType = resolveImageMimeType(file);
+  const originalName = file.name;
+  const rawMimeType = resolveImageMimeType(file);
   const folderSlug = folder.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'general';
 
+  onProgress?.(5);
+
+  const prepared = await preOptimizeForFastUpload(file, rawMimeType, signal);
+  if (signal?.aborted) {
+    throw new UploadCancelledError();
+  }
+
   try {
-    return await performSingleUpload(file, mimeType, folderSlug, onProgress, signal);
+    return await performSingleUpload(
+      originalName,
+      prepared.file,
+      prepared.mimeType,
+      folderSlug,
+      onProgress,
+      signal
+    );
   } catch (err) {
     if (
       err instanceof CloudinarySizeLimitError &&
-      mimeType !== 'image/gif' &&
+      prepared.mimeType !== 'image/gif' &&
       !signal?.aborted
     ) {
       const optimized = await optimizeImageToTargetBytes(
@@ -564,8 +786,9 @@ export async function uploadImageToStorage(
         signal
       );
       if (optimized) {
-        onProgress?.(5);
+        onProgress?.(10);
         return performSingleUpload(
+          originalName,
           optimized.file,
           optimized.mimeType,
           folderSlug,
@@ -576,6 +799,28 @@ export async function uploadImageToStorage(
     }
     throw err;
   }
+}
+
+export async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>,
+  signal?: AbortSignal
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+
+  const runWorker = async () => {
+    while (true) {
+      if (signal?.aborted) return;
+      const idx = nextIndex++;
+      if (idx >= items.length) return;
+      await worker(items[idx], idx);
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 }
 
 export async function deleteImageFromStorage(_storagePath?: string): Promise<void> {
