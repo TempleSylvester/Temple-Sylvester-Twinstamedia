@@ -92,12 +92,35 @@ function formatCloudinaryError(rawMessage?: string): string {
   );
 }
 
+export class UploadCancelledError extends Error {
+  constructor(message = 'Image upload was cancelled.') {
+    super(message);
+    this.name = 'UploadCancelledError';
+  }
+}
+
+export function isUploadCancelledError(err: unknown): boolean {
+  return (
+    err instanceof UploadCancelledError ||
+    (err instanceof DOMException && err.name === 'AbortError') ||
+    (typeof err === 'object' &&
+      err !== null &&
+      'name' in err &&
+      (err as { name?: unknown }).name === 'UploadCancelledError')
+  );
+}
+
 async function requestServerSignature(
   folderSlug: string,
   mimeType: string,
   sizeBytes: number,
-  idToken: string
+  idToken: string,
+  signal?: AbortSignal
 ): Promise<{ status: 'signed'; data: SignedUploadParams } | { status: 'not_configured' }> {
+  if (signal?.aborted) {
+    throw new UploadCancelledError();
+  }
+
   let response: Response;
   try {
     response = await fetch('/api/cloudinary-sign', {
@@ -107,9 +130,17 @@ async function requestServerSignature(
         Authorization: `Bearer ${idToken}`,
       },
       body: JSON.stringify({ folder: folderSlug, mimeType, sizeBytes }),
+      signal,
     });
-  } catch {
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw new UploadCancelledError();
+    }
     return { status: 'not_configured' };
+  }
+
+  if (signal?.aborted) {
+    throw new UploadCancelledError();
   }
 
   if (response.status === 401 || response.status === 403) {
@@ -157,9 +188,15 @@ function postCloudinaryFormData(
   formData: FormData,
   file: File,
   mimeType: string,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
 ): Promise<UploadResult> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new UploadCancelledError());
+      return;
+    }
+
     const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(
       cloudName
     )}/image/upload`;
@@ -168,16 +205,50 @@ function postCloudinaryFormData(
     xhr.open('POST', endpoint, true);
     xhr.timeout = UPLOAD_TIMEOUT_MS;
 
+    let settled = false;
+    const cleanup = () => {
+      if (signal) {
+        signal.removeEventListener('abort', handleAbort);
+      }
+    };
+
+    const handleAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        xhr.abort();
+      } catch {
+        // Ignore abort cleanup errors
+      }
+      reject(new UploadCancelledError());
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', handleAbort, { once: true });
+    }
+
     onProgress?.(5);
 
     xhr.upload.onprogress = (event) => {
+      if (settled || signal?.aborted) return;
       if (event.lengthComputable && event.total > 0 && onProgress) {
         const pct = Math.max(5, Math.round((event.loaded / event.total) * 95));
         onProgress(Math.min(pct, 95));
       }
     };
 
+    xhr.onabort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new UploadCancelledError());
+    };
+
     xhr.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(
         new Error(
           'Network error while uploading image. Please check your internet connection and try again.'
@@ -186,6 +257,9 @@ function postCloudinaryFormData(
     };
 
     xhr.ontimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(
         new Error(
           'Image upload timed out. Please try a smaller file or paste an image URL below.'
@@ -194,6 +268,10 @@ function postCloudinaryFormData(
     };
 
     xhr.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+
       let parsed: {
         secure_url?: string;
         public_id?: string;
@@ -234,8 +312,13 @@ function postCloudinaryFormData(
 export async function uploadImageToStorage(
   file: File,
   folder: string,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
 ): Promise<UploadResult> {
+  if (signal?.aborted) {
+    throw new UploadCancelledError();
+  }
+
   const currentUser = auth?.currentUser;
   if (!currentUser) {
     throw new Error('Please sign in with an authorized studio account to upload images.');
@@ -249,8 +332,14 @@ export async function uploadImageToStorage(
   const mimeType = resolveImageMimeType(file);
   const folderSlug = folder.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'general';
   const idToken = await currentUser.getIdToken();
+  if (signal?.aborted) {
+    throw new UploadCancelledError();
+  }
 
-  const sigResult = await requestServerSignature(folderSlug, mimeType, file.size, idToken);
+  const sigResult = await requestServerSignature(folderSlug, mimeType, file.size, idToken, signal);
+  if (signal?.aborted) {
+    throw new UploadCancelledError();
+  }
 
   if (sigResult.status === 'signed') {
     const formData = new FormData();
@@ -262,7 +351,14 @@ export async function uploadImageToStorage(
     if (sigResult.data.allowedFormats) {
       formData.append('allowed_formats', sigResult.data.allowedFormats);
     }
-    return postCloudinaryFormData(sigResult.data.cloudName, formData, file, mimeType, onProgress);
+    return postCloudinaryFormData(
+      sigResult.data.cloudName,
+      formData,
+      file,
+      mimeType,
+      onProgress,
+      signal
+    );
   }
 
   if (!isCloudinaryConfigured) {
@@ -276,7 +372,7 @@ export async function uploadImageToStorage(
   formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
   formData.append('folder', `twinstamedia/${folderSlug}`);
 
-  return postCloudinaryFormData(CLOUDINARY_CLOUD_NAME, formData, file, mimeType, onProgress);
+  return postCloudinaryFormData(CLOUDINARY_CLOUD_NAME, formData, file, mimeType, onProgress, signal);
 }
 
 export async function deleteImageFromStorage(_storagePath?: string): Promise<void> {

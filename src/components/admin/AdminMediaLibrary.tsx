@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Image as ImageIcon, Search, Trash2, Upload, X } from 'lucide-react';
 import { usePortfolio } from '../../context/PortfolioContext';
 import {
   deleteImageFromStorage,
   isCloudinaryConfigured,
+  isUploadCancelledError,
   uploadImageToStorage,
   validateImageFile,
 } from '../../lib/storageUpload';
@@ -13,17 +14,40 @@ import { MediaAssetItem } from '../../types/portfolio';
 const FOLDERS = ['All', 'Projects', 'Services', 'Profile', 'Brand', 'SEO', 'General'];
 
 export const AdminMediaLibrary: React.FC = () => {
-  const { mediaAssets, saveMediaRecord, deleteMediaRecord, user } = usePortfolio();
+  const { mediaAssets, projects, saveMediaRecord, deleteMediaRecord, user } = usePortfolio();
 
   const [folderFilter, setFolderFilter] = useState('All');
   const [uploadFolder, setUploadFolder] = useState('Projects');
   const [search, setSearch] = useState('');
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState<{ current: number; total: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<MediaAssetItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const publishedImageUrls = useMemo(() => {
+    const urls = new Set<string>();
+    for (const proj of projects) {
+      if (proj.status !== 'published') continue;
+      const cover = sanitizeImageUrl(proj.coverImageUrl);
+      if (cover) urls.add(cover);
+      for (const item of proj.galleryItems ?? []) {
+        const galleryUrl = sanitizeImageUrl(item.url);
+        if (galleryUrl) urls.add(galleryUrl);
+      }
+    }
+    return urls;
+  }, [projects]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -47,12 +71,25 @@ export const AdminMediaLibrary: React.FC = () => {
       return;
     }
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setErrorMsg(null);
+    setNoticeMsg(null);
     setUploading(true);
 
     const failures: string[] = [];
+    let uploadedCount = 0;
+    let wasCancelled = false;
     try {
-      for (const file of files) {
+      for (let i = 0; i < files.length; i++) {
+        if (controller.signal.aborted) {
+          wasCancelled = true;
+          break;
+        }
+        const file = files[i];
+        setUploadStatus({ current: i + 1, total: files.length });
+
         const validationError = validateImageFile(file);
         if (validationError) {
           failures.push(`${file.name}: ${validationError}`);
@@ -60,7 +97,16 @@ export const AdminMediaLibrary: React.FC = () => {
         }
         try {
           setProgress(0);
-          const uploaded = await uploadImageToStorage(file, uploadFolder, setProgress);
+          const uploaded = await uploadImageToStorage(
+            file,
+            uploadFolder,
+            setProgress,
+            controller.signal
+          );
+          if (controller.signal.aborted) {
+            wasCancelled = true;
+            break;
+          }
           const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           await saveMediaRecord({
             id,
@@ -73,7 +119,12 @@ export const AdminMediaLibrary: React.FC = () => {
             folder: uploadFolder,
             uploadedBy: user.uid,
           });
+          uploadedCount++;
         } catch (err) {
+          if (isUploadCancelledError(err) || controller.signal.aborted) {
+            wasCancelled = true;
+            break;
+          }
           failures.push(
             `${file.name}: ${
               err instanceof Error
@@ -83,12 +134,22 @@ export const AdminMediaLibrary: React.FC = () => {
           );
         }
       }
-      if (failures.length > 0) {
+      if (wasCancelled) {
+        setNoticeMsg(
+          uploadedCount > 0
+            ? `Upload cancelled. ${uploadedCount} completed image${uploadedCount === 1 ? ' was' : 's were'} saved.`
+            : 'Upload cancelled.'
+        );
+      } else if (failures.length > 0) {
         setErrorMsg(failures[0]);
       }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setUploading(false);
       setProgress(0);
+      setUploadStatus(null);
       e.target.value = '';
     }
   };
@@ -140,9 +201,19 @@ export const AdminMediaLibrary: React.FC = () => {
             ))}
           </select>
 
-          <label className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#690000] hover:bg-[#AA0000] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0">
+          <label
+            className={`inline-flex items-center gap-2 px-4 py-2.5 bg-[#690000] hover:bg-[#AA0000] text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+              uploading ? 'opacity-90 cursor-wait' : 'cursor-pointer'
+            }`}
+          >
             <Upload className="w-4 h-4" />
-            <span>{uploading ? `Uploading ${progress}%` : 'Upload Images'}</span>
+            <span>
+              {uploading
+                ? uploadStatus && uploadStatus.total > 1
+                  ? `Uploading ${uploadStatus.current}/${uploadStatus.total} (${progress}%)`
+                  : `Uploading ${progress}%`
+                : 'Upload Images'}
+            </span>
             <input
               type="file"
               multiple
@@ -152,6 +223,17 @@ export const AdminMediaLibrary: React.FC = () => {
               className="sr-only"
             />
           </label>
+
+          {uploading && (
+            <button
+              type="button"
+              onClick={() => abortControllerRef.current?.abort()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-white dark:bg-[#170000] border border-[#AA0000]/50 hover:bg-[#AA0000] hover:text-white text-[#AA0000] dark:text-[#E84848] text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Cancel Upload</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -162,6 +244,15 @@ export const AdminMediaLibrary: React.FC = () => {
         >
           Cloudinary direct upload needs <span className="font-mono-tabular font-semibold">VITE_CLOUDINARY_CLOUD_NAME</span> and{' '}
           <span className="font-mono-tabular font-semibold">VITE_CLOUDINARY_UPLOAD_PRESET</span> (unsigned) in your hosting environment variables. You can also paste any direct image URL inside project, service, or profile editors.
+        </div>
+      )}
+
+      {noticeMsg && (
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-[#690000]/10 border border-[#690000]/30 text-sm text-[#170000] dark:text-[#F7F2F2]"
+        >
+          {noticeMsg}
         </div>
       )}
 
@@ -220,11 +311,17 @@ export const AdminMediaLibrary: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
           {filtered.map((asset) => {
             const safeUrl = sanitizeImageUrl(asset.url);
+            const usedInPublished = Boolean(safeUrl && publishedImageUrls.has(safeUrl));
             return (
             <div
               key={asset.id}
-              className="bg-white dark:bg-[#170000] border border-[#690000]/15 dark:border-white/10 rounded-xl overflow-hidden flex flex-col shadow-sm"
+              className="relative bg-white dark:bg-[#170000] border border-[#690000]/15 dark:border-white/10 rounded-xl overflow-hidden flex flex-col shadow-sm"
             >
+              {usedInPublished && (
+                <span className="absolute top-2.5 left-2.5 z-10 pointer-events-none px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono-tabular uppercase tracking-wider">
+                  Published
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => setPreviewAsset(asset)}
@@ -252,6 +349,7 @@ export const AdminMediaLibrary: React.FC = () => {
                   </p>
                   <p className="text-[11px] font-mono-tabular text-[#5E4A4A] dark:text-[#B8A6A6] mt-0.5">
                     {asset.folder || 'General'} &middot; {(asset.sizeBytes / 1024).toFixed(0)} KB
+                    {!usedInPublished ? ' · Unpublished' : ''}
                   </p>
                 </div>
 

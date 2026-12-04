@@ -1,12 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Image as ImageIcon, Search, Upload, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Image as ImageIcon, Search, Trash2, Upload, X } from 'lucide-react';
 import { usePortfolio } from '../../context/PortfolioContext';
 import {
+  deleteImageFromStorage,
   isCloudinaryConfigured,
+  isUploadCancelledError,
   uploadImageToStorage,
   validateImageFile,
 } from '../../lib/storageUpload';
 import { sanitizeImageUrl } from '../../lib/urlSafety';
+import { MediaAssetItem } from '../../types/portfolio';
 
 interface MediaPickerModalProps {
   isOpen: boolean;
@@ -15,6 +18,7 @@ interface MediaPickerModalProps {
   maxSelect?: number;
   onSelect: (url: string) => void;
   onSelectMultiple?: (urls: string[]) => void;
+  onMediaDeleted?: (deletedUrl: string) => void;
   onClose: () => void;
 }
 
@@ -25,9 +29,10 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
   maxSelect,
   onSelect,
   onSelectMultiple,
+  onMediaDeleted,
   onClose,
 }) => {
-  const { mediaAssets, saveMediaRecord, user } = usePortfolio();
+  const { mediaAssets, projects, saveMediaRecord, deleteMediaRecord, user } = usePortfolio();
   const [search, setSearch] = useState('');
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -36,9 +41,31 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [customUrl, setCustomUrl] = useState('');
   const [selectedUrls, setSelectedUrls] = useState<string[]>([]);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const publishedImageUrls = useMemo(() => {
+    const urls = new Set<string>();
+    for (const proj of projects) {
+      if (proj.status !== 'published') continue;
+      const cover = sanitizeImageUrl(proj.coverImageUrl);
+      if (cover) urls.add(cover);
+      for (const item of proj.galleryItems ?? []) {
+        const galleryUrl = sanitizeImageUrl(item.url);
+        if (galleryUrl) urls.add(galleryUrl);
+      }
+    }
+    return urls;
+  }, [projects]);
 
   useEffect(() => {
     if (!isOpen) {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       setSelectedUrls([]);
       setErrorMsg(null);
       setNoticeMsg(null);
@@ -46,8 +73,19 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
       setSearch('');
       setUploadStatus(null);
       setProgress(0);
+      setUploading(false);
+      setConfirmDeleteId(null);
+      setDeletingId(null);
+      setConfirmBulkDelete(false);
+      setBulkDeleting(false);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -60,7 +98,26 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
     );
   }, [mediaAssets, search]);
 
+  const deletableSelectedAssets = useMemo(() => {
+    if (selectedUrls.length === 0) return [];
+    const selectedSet = new Set(selectedUrls);
+    return mediaAssets.filter((asset) => {
+      const safe = sanitizeImageUrl(asset.url);
+      return Boolean(safe && selectedSet.has(safe) && !publishedImageUrls.has(safe));
+    });
+  }, [mediaAssets, selectedUrls, publishedImageUrls]);
+
   if (!isOpen) return null;
+
+  const handleClose = () => {
+    abortControllerRef.current?.abort();
+    onClose();
+  };
+
+  const handleCancelUpload = () => {
+    if (!abortControllerRef.current) return;
+    abortControllerRef.current.abort();
+  };
 
   const commitUrls = (urls: string[]) => {
     const clean = urls.filter(Boolean);
@@ -97,15 +154,26 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
       );
     }
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setErrorMsg(null);
+    setConfirmDeleteId(null);
+    setConfirmBulkDelete(false);
     setUploading(true);
     setProgress(0);
 
     const uploadedUrls: string[] = [];
     const failures: string[] = [];
+    let wasCancelled = false;
 
     try {
       for (let i = 0; i < filesToUpload.length; i++) {
+        if (controller.signal.aborted) {
+          wasCancelled = true;
+          break;
+        }
+
         const file = filesToUpload[i];
         setUploadStatus({ current: i + 1, total: filesToUpload.length });
         setProgress(0);
@@ -117,7 +185,16 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
         }
 
         try {
-          const uploaded = await uploadImageToStorage(file, defaultFolder, setProgress);
+          const uploaded = await uploadImageToStorage(
+            file,
+            defaultFolder,
+            setProgress,
+            controller.signal
+          );
+          if (controller.signal.aborted) {
+            wasCancelled = true;
+            break;
+          }
           const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           await saveMediaRecord({
             id,
@@ -132,6 +209,10 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
           });
           uploadedUrls.push(uploaded.url);
         } catch (err) {
+          if (isUploadCancelledError(err) || controller.signal.aborted) {
+            wasCancelled = true;
+            break;
+          }
           failures.push(
             `${file.name}: ${
               err instanceof Error
@@ -140,6 +221,24 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
             }`
           );
         }
+      }
+
+      if (wasCancelled) {
+        if (uploadedUrls.length > 0) {
+          if (multiple && onSelectMultiple) {
+            onSelectMultiple(uploadedUrls);
+          } else {
+            onSelect(uploadedUrls[0]);
+          }
+          setNoticeMsg(
+            `Upload cancelled. ${uploadedUrls.length} completed image${
+              uploadedUrls.length === 1 ? ' was' : 's were'
+            } saved before cancelling.`
+          );
+        } else {
+          setNoticeMsg('Upload cancelled.');
+        }
+        return;
       }
 
       if (uploadedUrls.length > 0 && failures.length === 0) {
@@ -162,10 +261,73 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
         setErrorMsg(failures[0]);
       }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setUploading(false);
       setProgress(0);
       setUploadStatus(null);
       e.target.value = '';
+    }
+  };
+
+  const handleDeleteAsset = async (asset: MediaAssetItem) => {
+    const safeUrl = sanitizeImageUrl(asset.url);
+    if (safeUrl && publishedImageUrls.has(safeUrl)) {
+      setErrorMsg('Images used in a published project cannot be deleted here.');
+      setConfirmDeleteId(null);
+      return;
+    }
+
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setDeletingId(asset.id);
+    try {
+      await deleteImageFromStorage(asset.storagePath);
+      await deleteMediaRecord(asset.id);
+      if (safeUrl) {
+        setSelectedUrls((prev) => prev.filter((u) => u !== safeUrl));
+        onMediaDeleted?.(safeUrl);
+      }
+      setConfirmDeleteId(null);
+      setNoticeMsg(`Deleted "${asset.name}" from Media Library.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to delete image.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleBulkDeleteUnpublished = async () => {
+    if (deletableSelectedAssets.length === 0) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setBulkDeleting(true);
+    let deletedCount = 0;
+    try {
+      for (const asset of deletableSelectedAssets) {
+        await deleteImageFromStorage(asset.storagePath);
+        await deleteMediaRecord(asset.id);
+        const safeUrl = sanitizeImageUrl(asset.url);
+        if (safeUrl) {
+          onMediaDeleted?.(safeUrl);
+        }
+        deletedCount++;
+      }
+      const deletedUrlSet = new Set(
+        deletableSelectedAssets.map((a) => sanitizeImageUrl(a.url)).filter(Boolean)
+      );
+      setSelectedUrls((prev) => prev.filter((u) => !deletedUrlSet.has(u)));
+      setConfirmBulkDelete(false);
+      setNoticeMsg(
+        `Deleted ${deletedCount} unpublished image${deletedCount === 1 ? '' : 's'} from Media Library.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to delete one or more selected images.'
+      );
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -178,6 +340,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
 
     setErrorMsg(null);
     setNoticeMsg(null);
+    setConfirmBulkDelete(false);
     setSelectedUrls((prev) => {
       if (prev.includes(thumbUrl)) {
         return prev.filter((u) => u !== thumbUrl);
@@ -222,7 +385,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close modal"
             className="w-9 h-9 rounded-lg hover:bg-[#690000]/10 dark:hover:bg-white/10 flex items-center justify-center text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer shrink-0"
           >
@@ -261,18 +424,35 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
 
           {/* Upload & Search Row */}
           <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-            <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#690000] hover:bg-[#AA0000] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0">
-              <Upload className="w-4 h-4" />
-              <span>{uploadButtonLabel}</span>
-              <input
-                type="file"
-                multiple={multiple}
-                accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
-                disabled={uploading}
-                onChange={handleFileUpload}
-                className="sr-only"
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#690000] hover:bg-[#AA0000] text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  uploading ? 'opacity-90 cursor-wait' : 'cursor-pointer'
+                }`}
+              >
+                <Upload className="w-4 h-4" />
+                <span>{uploadButtonLabel}</span>
+                <input
+                  type="file"
+                  multiple={multiple}
+                  accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                  disabled={uploading}
+                  onChange={handleFileUpload}
+                  className="sr-only"
+                />
+              </label>
+
+              {uploading && (
+                <button
+                  type="button"
+                  onClick={handleCancelUpload}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-[#FAF6F6] dark:bg-[#100000] border border-[#AA0000]/50 hover:bg-[#AA0000] hover:text-white text-[#AA0000] dark:text-[#E84848] text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel Upload</span>
+                </button>
+              )}
+            </div>
 
             <div className="relative flex-1 max-w-xs">
               <Search className="w-4 h-4 text-[#5E4A4A] dark:text-[#B8A6A6] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -328,17 +508,14 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
                 const thumbUrl = sanitizeImageUrl(item.url);
                 const selectedIdx = thumbUrl ? selectedUrls.indexOf(thumbUrl) : -1;
                 const isSelected = selectedIdx !== -1;
+                const usedInPublished = Boolean(thumbUrl && publishedImageUrls.has(thumbUrl));
+                const isConfirmingDelete = confirmDeleteId === item.id;
+                const isDeletingThis = deletingId === item.id;
 
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    aria-pressed={multiple ? isSelected : undefined}
-                    onClick={() => {
-                      if (!thumbUrl) return;
-                      toggleSelectExisting(thumbUrl);
-                    }}
-                    className={`group relative text-left bg-[#FAF6F6] dark:bg-[#100000] border rounded-xl overflow-hidden transition-colors cursor-pointer ${
+                    className={`group relative text-left bg-[#FAF6F6] dark:bg-[#100000] border rounded-xl overflow-hidden transition-colors flex flex-col ${
                       isSelected
                         ? 'border-[#AA0000] ring-2 ring-[#AA0000]/35'
                         : 'border-[#690000]/15 dark:border-white/12 hover:border-[#AA0000]'
@@ -347,33 +524,107 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
                     {multiple && isSelected && (
                       <span
                         aria-hidden="true"
-                        className="absolute top-2 right-2 z-10 inline-flex items-center justify-center w-6 h-6 rounded-md bg-[#AA0000] text-white text-[11px] font-mono-tabular font-semibold shadow-sm"
+                        className="absolute top-2 right-2 z-10 pointer-events-none inline-flex items-center justify-center w-6 h-6 rounded-md bg-[#AA0000] text-white text-[11px] font-mono-tabular font-semibold shadow-sm"
                       >
                         <Check className="w-3.5 h-3.5" />
                       </span>
                     )}
-                    <div className="aspect-[4/3] bg-[#690000]/10 dark:bg-[#0D0000] overflow-hidden">
-                      {thumbUrl ? (
-                        <img
-                          src={thumbUrl}
-                          alt={item.alt || item.name}
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                          <ImageIcon className="w-6 h-6 text-[#7D6666] dark:text-[#8E7A7A]" />
+
+                    {usedInPublished && (
+                      <span
+                        title="In use on a published project"
+                        className="absolute top-2 left-2 z-10 pointer-events-none px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono-tabular uppercase tracking-wider"
+                      >
+                        Published
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      aria-pressed={multiple ? isSelected : undefined}
+                      onClick={() => {
+                        if (!thumbUrl || isConfirmingDelete) return;
+                        toggleSelectExisting(thumbUrl);
+                      }}
+                      className="text-left flex-1 flex flex-col cursor-pointer focus:outline-none"
+                    >
+                      <div className="aspect-[4/3] w-full bg-[#690000]/10 dark:bg-[#0D0000] overflow-hidden">
+                        {thumbUrl ? (
+                          <img
+                            src={thumbUrl}
+                            alt={item.alt || item.name}
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <ImageIcon className="w-6 h-6 text-[#7D6666] dark:text-[#8E7A7A]" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-2.5 pb-1.5 w-full">
+                        <p className="text-xs text-[#170000] dark:text-[#F7F2F2] truncate">
+                          {item.name}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="px-2.5 pb-2.5 flex items-center justify-between gap-2">
+                      {isConfirmingDelete ? (
+                        <div className="flex items-center justify-between gap-1.5 w-full pt-1 border-t border-[#690000]/10 dark:border-white/10">
+                          <span className="text-[11px] text-[#AA0000] dark:text-[#E84848] truncate">
+                            Delete?
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isDeletingThis}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteId(null);
+                              }}
+                              className="px-1.5 py-0.5 text-[11px] text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer"
+                            >
+                              No
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeletingThis}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteAsset(item);
+                              }}
+                              className="px-2 py-0.5 bg-[#AA0000] hover:bg-[#690000] disabled:opacity-50 text-white text-[11px] font-medium rounded cursor-pointer"
+                            >
+                              {isDeletingThis ? '...' : 'Yes'}
+                            </button>
+                          </div>
                         </div>
+                      ) : (
+                        <>
+                          <p className="text-[11px] text-[#7D6666] dark:text-[#8E7A7A] truncate">
+                            {item.folder || 'General'}
+                            {!usedInPublished ? ' · Unpublished' : ''}
+                          </p>
+                          {!usedInPublished && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteId(item.id);
+                              }}
+                              aria-label={`Delete unpublished image ${item.name}`}
+                              title="Delete unpublished image"
+                              className="p-1 text-[#7D6666] dark:text-[#8E7A7A] hover:text-[#AA0000] dark:hover:text-[#E84848] rounded cursor-pointer shrink-0 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
-                    <div className="p-2.5">
-                      <p className="text-xs text-[#170000] dark:text-[#F7F2F2] truncate">{item.name}</p>
-                      <p className="text-[11px] text-[#7D6666] dark:text-[#8E7A7A]">
-                        {item.folder || 'General'}
-                      </p>
-                    </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -382,14 +633,55 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
 
         {multiple && (
           <div className="px-6 py-3.5 border-t border-[#690000]/15 dark:border-white/10 bg-[#FAF6F6] dark:bg-[#100000] flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs font-mono-tabular text-[#5E4A4A] dark:text-[#B8A6A6]">
-              {selectedUrls.length} image{selectedUrls.length === 1 ? '' : 's'} selected
-            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-xs font-mono-tabular text-[#5E4A4A] dark:text-[#B8A6A6]">
+                {selectedUrls.length} image{selectedUrls.length === 1 ? '' : 's'} selected
+              </p>
+
+              {deletableSelectedAssets.length > 0 && (
+                confirmBulkDelete ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-[#AA0000] dark:text-[#E84848]">
+                      Delete {deletableSelectedAssets.length} unpublished?
+                    </span>
+                    <button
+                      type="button"
+                      disabled={bulkDeleting}
+                      onClick={() => void handleBulkDeleteUnpublished()}
+                      className="px-2.5 py-1 bg-[#AA0000] hover:bg-[#690000] disabled:opacity-50 text-white text-[11px] font-semibold rounded cursor-pointer"
+                    >
+                      {bulkDeleting ? 'Deleting...' : 'Confirm'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkDeleting}
+                      onClick={() => setConfirmBulkDelete(false)}
+                      className="px-2 py-1 text-[11px] text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDelete(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-[#AA0000]/35 hover:bg-[#AA0000] hover:text-white text-[#AA0000] dark:text-[#E84848] text-xs font-medium rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Unpublished ({deletableSelectedAssets.length})</span>
+                  </button>
+                )
+              )}
+            </div>
+
             <div className="flex items-center gap-2">
               {selectedUrls.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setSelectedUrls([])}
+                  onClick={() => {
+                    setSelectedUrls([]);
+                    setConfirmBulkDelete(false);
+                  }}
                   className="px-3 py-2 text-xs text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer"
                 >
                   Clear
@@ -397,7 +689,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
               )}
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 className="px-3.5 py-2 border border-[#690000]/20 dark:border-white/15 rounded-lg text-xs text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer"
               >
                 Cancel

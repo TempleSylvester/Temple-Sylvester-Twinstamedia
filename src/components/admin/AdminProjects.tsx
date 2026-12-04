@@ -58,6 +58,7 @@ export const AdminProjects: React.FC = () => {
   const [pickerTarget, setPickerTarget] = useState<'cover' | 'gallery' | null>(null);
   const [previewProject, setPreviewProject] = useState<ProjectItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmClearGallery, setConfirmClearGallery] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -451,17 +452,27 @@ export const AdminProjects: React.FC = () => {
                 </button>
               </div>
               {sanitizeImageUrl(coverImageUrl) && (
-                <img
-                  src={sanitizeImageUrl(coverImageUrl)}
-                  alt="Cover preview"
-                  referrerPolicy="no-referrer"
-                  className="h-44 w-auto rounded-xl object-cover border border-[#690000]/15 dark:border-white/10"
-                />
+                <div className="inline-flex flex-col sm:flex-row sm:items-end gap-3">
+                  <img
+                    src={sanitizeImageUrl(coverImageUrl)}
+                    alt="Cover preview"
+                    referrerPolicy="no-referrer"
+                    className="h-44 w-auto rounded-xl object-cover border border-[#690000]/15 dark:border-white/10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCoverImageUrl('')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 hover:border-[#AA0000] hover:text-[#AA0000] text-xs font-medium text-[#5E4A4A] dark:text-[#B8A6A6] rounded-lg cursor-pointer self-start sm:self-end"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove Cover</span>
+                  </button>
+                </div>
               )}
             </div>
 
             <div className="space-y-4 pt-4 border-t border-[#690000]/10 dark:border-white/10">
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium text-[#170000] dark:text-[#F7F2F2]">
                     Gallery Images ({galleryItems.length}/16)
@@ -470,15 +481,52 @@ export const AdminProjects: React.FC = () => {
                     Upload or select multiple mockups at once and arrange their exact display order.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={galleryItems.length >= 16}
-                  onClick={() => setPickerTarget('gallery')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#690000] hover:bg-[#AA0000] disabled:opacity-40 text-white text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Gallery Images</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {galleryItems.length > 0 && (
+                    confirmClearGallery ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGalleryItems([]);
+                            setConfirmClearGallery(false);
+                          }}
+                          className="px-3 py-2 bg-[#AA0000] text-white text-xs font-semibold rounded-lg cursor-pointer"
+                        >
+                          Confirm Clear All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearGallery(false)}
+                          className="px-2.5 py-2 text-xs text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearGallery(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 hover:border-[#AA0000] hover:text-[#AA0000] text-xs font-medium text-[#5E4A4A] dark:text-[#B8A6A6] rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Clear Gallery</span>
+                      </button>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    disabled={galleryItems.length >= 16}
+                    onClick={() => {
+                      setConfirmClearGallery(false);
+                      setPickerTarget('gallery');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#690000] hover:bg-[#AA0000] disabled:opacity-40 text-white text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add Gallery Images</span>
+                  </button>
+                </div>
               </div>
 
               {galleryItems.length > 0 && (
@@ -515,6 +563,7 @@ export const AdminProjects: React.FC = () => {
                           type="button"
                           disabled={idx === 0}
                           onClick={() => moveGalleryItem(idx, -1)}
+                          aria-label={`Move gallery image ${idx + 1} up`}
                           className="p-2 text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowUp className="w-4 h-4" />
@@ -523,6 +572,7 @@ export const AdminProjects: React.FC = () => {
                           type="button"
                           disabled={idx === galleryItems.length - 1}
                           onClick={() => moveGalleryItem(idx, 1)}
+                          aria-label={`Move gallery image ${idx + 1} down`}
                           className="p-2 text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowDown className="w-4 h-4" />
@@ -532,6 +582,7 @@ export const AdminProjects: React.FC = () => {
                           onClick={() =>
                             setGalleryItems(galleryItems.filter((_, i) => i !== idx))
                           }
+                          aria-label={`Remove gallery image ${idx + 1}`}
                           className="p-2 text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#AA0000] cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -811,6 +862,16 @@ export const AdminProjects: React.FC = () => {
             } else if (pickerTarget === 'cover' && urls[0]) {
               setCoverImageUrl(urls[0]);
             }
+          }}
+          onMediaDeleted={(deletedUrl) => {
+            const safeDeleted = sanitizeImageUrl(deletedUrl);
+            if (!safeDeleted) return;
+            if (sanitizeImageUrl(coverImageUrl) === safeDeleted) {
+              setCoverImageUrl('');
+            }
+            setGalleryItems((prev) =>
+              prev.filter((item) => sanitizeImageUrl(item.url) !== safeDeleted)
+            );
           }}
           onClose={() => setPickerTarget(null)}
         />
