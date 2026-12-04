@@ -1,4 +1,4 @@
-import { ADMIN_EMAIL, auth } from '../firebase';
+import { ADMIN_EMAIL, FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID, auth } from '../firebase';
 
 export enum OperationType {
   CREATE = 'create',
@@ -32,8 +32,11 @@ export function handleFirestoreError(
     const isOwnerSession =
       Boolean(auth?.currentUser?.emailVerified) && currentEmail === ADMIN_EMAIL.toLowerCase();
     if (isOwnerSession || (Boolean(auth?.currentUser?.emailVerified) && isVerifiedAdmin)) {
+      const targetProject = FIREBASE_PROJECT_ID || 'unknown';
+      const targetDb = FIRESTORE_DATABASE_ID || '(default)';
+      const targetPath = _path ? ` (${operationType} ${_path})` : '';
       throw new Error(
-        'Database write was blocked by Firestore Security Rules. Verify that your latest firestore.rules (including the projects and media rules) are published in Firebase Console → Firestore Database → Rules.'
+        `Database write was blocked by Firestore Security Rules${targetPath} on project "${targetProject}" / database "${targetDb}". Verify that your latest firestore.rules are published to that exact project and database in Firebase Console → Firestore Database → Rules.`
       );
     }
     throw new Error('Unauthorized: Please sign in with an authorized studio account.');
