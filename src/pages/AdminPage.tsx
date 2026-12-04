@@ -114,36 +114,40 @@ export const AdminPage: React.FC = () => {
             >
               <p className="leading-relaxed">{authError}</p>
 
-              {authErrorCode === 'auth/popup-blocked' && typeof window !== 'undefined' && (
-                <div className="pt-2 border-t border-[#AA0000]/25 flex flex-wrap gap-2">
-                  {window.self !== window.top ? (
-                    <a
-                      href={window.location.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#690000] hover:bg-[#AA0000] text-white text-[11px] font-semibold transition-colors"
-                    >
-                      <span>Open Admin in New Tab</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setSigningIn(true);
-                        try {
-                          await signInAdminWithRedirect();
-                        } finally {
-                          setSigningIn(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#690000] hover:bg-[#AA0000] text-white text-[11px] font-semibold transition-colors cursor-pointer"
-                    >
-                      <span>Continue with Page Redirect</span>
-                    </button>
-                  )}
-                </div>
-              )}
+              {(authErrorCode === 'auth/popup-blocked' ||
+                authErrorCode === 'auth/popup-closed-by-user' ||
+                authErrorCode === 'auth/cancelled-popup-request') &&
+                typeof window !== 'undefined' && (
+                  <div className="pt-2 border-t border-[#AA0000]/25 flex flex-wrap gap-2">
+                    {window.self !== window.top ? (
+                      <a
+                        href={window.location.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#690000] hover:bg-[#AA0000] text-white text-[11px] font-semibold transition-colors"
+                      >
+                        <span>Open Admin in New Tab</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={signingIn}
+                        onClick={async () => {
+                          setSigningIn(true);
+                          try {
+                            await signInAdminWithRedirect();
+                          } finally {
+                            setSigningIn(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#690000] hover:bg-[#AA0000] disabled:opacity-60 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                      >
+                        <span>Continue with Page Redirect</span>
+                      </button>
+                    )}
+                  </div>
+                )}
             </div>
           )}
 

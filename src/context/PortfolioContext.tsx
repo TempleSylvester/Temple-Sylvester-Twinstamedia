@@ -197,7 +197,9 @@ function formatAuthError(err: unknown): { code: string; message: string } {
     case 'auth/popup-closed-by-user':
       return {
         code,
-        message: 'Sign-in was cancelled before completing. Please try again.',
+        message: isEmbeddedIframe()
+          ? 'The sign-in window closed before completing. Try again or open Studio Admin in a new browser tab.'
+          : 'The sign-in pop-up closed before completing. Try again or use page redirect sign-in below.',
       };
     case 'auth/cancelled-popup-request':
       return {
