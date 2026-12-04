@@ -70,7 +70,11 @@ export const AdminServices: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing || !title.trim() || !description.trim()) return;
+    if (!editing) return;
+    if (!title.trim() || !description.trim()) {
+      setErrorMsg('Please enter both a service title and description before saving.');
+      return;
+    }
     setErrorMsg(null);
     setSaving(true);
     try {
@@ -235,7 +239,10 @@ export const AdminServices: React.FC = () => {
                 <input
                   type="number"
                   value={sortOrder}
-                  onChange={(e) => setSortOrder(Number(e.target.value))}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setSortOrder(Number.isFinite(n) ? n : 0);
+                  }}
                   className="w-full px-3 py-2 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 rounded-lg text-sm text-[#170000] dark:text-[#F7F2F2] font-mono-tabular"
                 />
               </div>

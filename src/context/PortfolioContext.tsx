@@ -66,6 +66,88 @@ import {
 const EMAIL_KEY_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
 const MIN_SECURITY_CODE_LENGTH = 6;
 
+const ALLOWED_SITE_CONTENT_KEYS: Record<
+  'home' | 'about' | 'contact' | 'settings',
+  readonly string[]
+> = {
+  home: [
+    'docType',
+    'brandName',
+    'studioName',
+    'logoUrl',
+    'headline',
+    'introduction',
+    'navSelectedDesc',
+    'navServicesDesc',
+    'navAboutDesc',
+    'navContactDesc',
+    'footerText',
+  ],
+  about: [
+    'docType',
+    'fullName',
+    'roleTitle',
+    'profilePhotoUrl',
+    'aboutIntro',
+    'biography',
+    'philosophy',
+    'experience',
+    'skills',
+    'tools',
+    'location',
+    'availability',
+  ],
+  contact: ['docType', 'email', 'whatsapp', 'linkedin', 'behance', 'instagram', 'otherLinks'],
+  settings: [
+    'docType',
+    'brandName',
+    'studioName',
+    'logoUrl',
+    'seoTitle',
+    'seoDescription',
+    'seoKeywords',
+    'ogImage',
+    'ogSiteName',
+    'twitterCard',
+    'projectsSeoTitle',
+    'projectsSeoDescription',
+    'servicesSeoTitle',
+    'servicesSeoDescription',
+    'aboutSeoTitle',
+    'aboutSeoDescription',
+    'contactSeoTitle',
+    'contactSeoDescription',
+  ],
+};
+
+function getTimestampMillis(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'object' && value !== null) {
+    const maybeTs = value as { toMillis?: () => number; seconds?: number };
+    if (typeof maybeTs.toMillis === 'function') return maybeTs.toMillis();
+    if (typeof maybeTs.seconds === 'number') return maybeTs.seconds * 1000;
+  }
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  return 0;
+}
+
+function hasAnyDangerousMarkup(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return containsDangerousMarkup(value);
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => hasAnyDangerousMarkup(item));
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value).some((v) => hasAnyDangerousMarkup(v));
+  }
+  return false;
+}
+
 async function sha256Hex(value: string): Promise<string> {
   const data = new TextEncoder().encode(value);
   const digest = await window.crypto.subtle.digest('SHA-256', data);
@@ -183,6 +265,7 @@ interface PortfolioContextValue {
   // Public & Admin data
   loading: boolean;
   hasFirestoreContent: boolean;
+  needsInitialSeed: boolean;
   projects: ProjectItem[];
   publishedProjects: ProjectItem[];
   featuredProjects: ProjectItem[];
@@ -264,6 +347,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
 
     let active = true;
+    let authCheckSeq = 0;
     let redirectError: { code: string; message: string } | null = null;
     const database = db;
     const authClient = auth;
@@ -277,6 +361,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
 
     const unsubscribe = onAuthStateChanged(authClient, async (nextUser) => {
+      const currentSeq = ++authCheckSeq;
+      const isStale = () => !active || currentSeq !== authCheckSeq;
+
       setUser(nextUser);
       if (!nextUser) {
         setIsAdmin(false);
@@ -311,6 +398,8 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           const ownerConfigSnap = await getDoc(doc(database, 'accessConfig', 'primaryOwner')).catch(
             () => null
           );
+          if (isStale()) return;
+
           const configData = ownerConfigSnap?.exists()
             ? (ownerConfigSnap.data() as PrimaryOwnerConfig)
             : null;
@@ -325,6 +414,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             return;
           }
         } catch {
+          if (isStale()) return;
           setPrimaryDelisted(false);
           setIsOwner(true);
           setIsAdmin(true);
@@ -333,6 +423,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       }
 
+      if (isStale()) return;
       setIsOwner(false);
 
       try {
@@ -342,6 +433,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             ? getDoc(doc(database, 'backupAdmins', normalizedEmail)).catch(() => null)
             : Promise.resolve(null),
         ]);
+        if (isStale()) return;
 
         if (adminDoc?.exists() || backupDoc?.exists()) {
           setIsAdmin(true);
@@ -354,10 +446,13 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           );
         }
       } catch {
+        if (isStale()) return;
         setIsAdmin(false);
         setAuthError('This email is restricted. Please sign in with an authorized studio account.');
       } finally {
-        setAuthReady(true);
+        if (!isStale()) {
+          setAuthReady(true);
+        }
       }
     });
 
@@ -505,6 +600,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               id: d.id,
               ...(d.data() as Omit<MediaAssetItem, 'id'>),
             }));
+            items.sort(
+              (a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt)
+            );
             setMediaAssets(items);
           },
           () => {
@@ -523,6 +621,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               id: d.id,
               ...(d.data() as Omit<EnquiryItem, 'id'>),
             }));
+            items.sort(
+              (a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt)
+            );
             setEnquiries(items);
           },
           () => {
@@ -663,7 +764,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           updatedAt: serverTimestamp(),
         });
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, path);
+        handleFirestoreError(error, OperationType.CREATE, path, isOwner || isAdmin);
       }
     },
     [isOwner, primaryDelisted, isAdmin, user?.email]
@@ -683,7 +784,12 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         await deleteDoc(doc(db, 'backupAdmins', normalized));
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `backupAdmins/${normalized}`);
+        handleFirestoreError(
+          error,
+          OperationType.DELETE,
+          `backupAdmins/${normalized}`,
+          isOwner || isAdmin
+        );
       }
     },
     [isOwner, primaryDelisted, isAdmin, backupAdmins.length]
@@ -748,7 +854,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         ) {
           throw error;
         }
-        handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner');
+        handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner', isOwner);
       }
     },
     [isOwner, user?.email, backupAdmins.length]
@@ -793,7 +899,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         ) {
           throw error;
         }
-        handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner');
+        handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner', isAdmin);
       }
     },
     [isAdmin, user?.email]
@@ -844,7 +950,12 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           });
         }
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, 'accessConfig/primaryOwner');
+        handleFirestoreError(
+          error,
+          OperationType.WRITE,
+          'accessConfig/primaryOwner',
+          isOwner || isAdmin
+        );
       }
 
       return { targetEmail: normalizedTarget, code: freshRecoveryCode };
@@ -936,7 +1047,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       await batch.commit();
       setHasFirestoreContent(true);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'seedInitialContent');
+      handleFirestoreError(error, OperationType.WRITE, 'seedInitialContent', isAdmin);
     }
   }, [isAdmin]);
 
@@ -948,46 +1059,95 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!isAdmin || !user) {
         throw new Error('Unauthorized: Studio admin authentication required.');
       }
-      const path = `projects/${project.id}`;
-      try {
-        const { id, ...fields } = project;
-        const sanitized = {
-          title: fields.title.trim().slice(0, 160),
-          slug: fields.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 160),
-          client: (fields.client ?? '').trim().slice(0, 120),
-          categoryId: fields.categoryId.trim().slice(0, 128),
-          categoryName: fields.categoryName.trim().slice(0, 120),
-          year: fields.year.trim().slice(0, 20),
-          shortDescription: fields.shortDescription.trim().slice(0, 400),
-          overview: (fields.overview ?? '').trim().slice(0, 3000),
-          objectives: (fields.objectives ?? '').trim().slice(0, 2500),
-          creativeDirection: (fields.creativeDirection ?? '').trim().slice(0, 2500),
-          designStrategy: (fields.designStrategy ?? '').trim().slice(0, 2500),
-          logoNotes: (fields.logoNotes ?? '').trim().slice(0, 1500),
-          typographyNotes: (fields.typographyNotes ?? '').trim().slice(0, 1500),
-          brandApplications: (fields.brandApplications ?? '').trim().slice(0, 2000),
-          colorPalette: (fields.colorPalette ?? []).slice(0, 8).map((c) => c.trim().slice(0, 60)),
-          coverImageUrl: sanitizeImageUrl(fields.coverImageUrl).slice(0, 2000),
-          galleryItems: (fields.galleryItems ?? [])
-            .map((item) => ({
-              url: sanitizeImageUrl(item.url).slice(0, 2000),
-              caption: (item.caption ?? '').trim().slice(0, 300),
-            }))
-            .filter((item) => Boolean(item.url))
-            .slice(0, 16),
-          performanceMetrics: (fields.performanceMetrics ?? [])
-            .filter((m) => m.label.trim().length > 0)
-            .slice(0, 8)
-            .map((m) => ({
-              label: m.label.trim().slice(0, 40),
-              score: Math.max(0, Math.min(100, Number(m.score) || 0)),
-              unit: (m.unit ?? '%').trim().slice(0, 16),
-            })),
-          status: fields.status,
-          featured: Boolean(fields.featured),
-          sortOrder: Number(fields.sortOrder) || 0,
-        };
 
+      const { id, ...fields } = project;
+      const safeTitle = fields.title.trim().slice(0, 160);
+      const safeShortDescription = fields.shortDescription.trim().slice(0, 400);
+      if (!safeTitle) {
+        throw new Error('Project Title is required.');
+      }
+      if (!safeShortDescription) {
+        throw new Error('Short Gallery Description is required.');
+      }
+
+      const rawCoverUrl = (fields.coverImageUrl ?? '').trim();
+      const safeCoverUrl = sanitizeImageUrl(rawCoverUrl).slice(0, 2000);
+      if (rawCoverUrl && !safeCoverUrl) {
+        throw new Error('Cover Image URL must start with https://, http://, or /.');
+      }
+
+      const cleanedSlug = fields.slug
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+        .slice(0, 160);
+      const titleSlug = safeTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+        .slice(0, 160);
+      const idSlug = id
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+        .slice(0, 160);
+      const safeSlug = cleanedSlug || titleSlug || idSlug || `project-${Date.now()}`;
+
+      const safeCategoryId =
+        fields.categoryId
+          .trim()
+          .replace(/[^a-zA-Z0-9_-]/g, '-')
+          .slice(0, 128) || 'brand-identity';
+      const safeCategoryName = fields.categoryName.trim().slice(0, 120) || 'Brand Identity';
+      const safeYear = fields.year.trim().slice(0, 20) || String(new Date().getFullYear());
+
+      const sanitized = {
+        title: safeTitle,
+        slug: safeSlug,
+        client: (fields.client ?? '').trim().slice(0, 120),
+        categoryId: safeCategoryId,
+        categoryName: safeCategoryName,
+        year: safeYear,
+        shortDescription: safeShortDescription,
+        overview: (fields.overview ?? '').trim().slice(0, 3000),
+        objectives: (fields.objectives ?? '').trim().slice(0, 2500),
+        creativeDirection: (fields.creativeDirection ?? '').trim().slice(0, 2500),
+        designStrategy: (fields.designStrategy ?? '').trim().slice(0, 2500),
+        logoNotes: (fields.logoNotes ?? '').trim().slice(0, 1500),
+        typographyNotes: (fields.typographyNotes ?? '').trim().slice(0, 1500),
+        brandApplications: (fields.brandApplications ?? '').trim().slice(0, 2000),
+        colorPalette: (fields.colorPalette ?? [])
+          .map((c) => c.trim().slice(0, 60))
+          .filter(Boolean)
+          .slice(0, 8),
+        coverImageUrl: safeCoverUrl,
+        galleryItems: (fields.galleryItems ?? [])
+          .map((item) => ({
+            url: sanitizeImageUrl(item.url).slice(0, 2000),
+            caption: (item.caption ?? '').trim().slice(0, 300),
+          }))
+          .filter((item) => Boolean(item.url))
+          .slice(0, 16),
+        performanceMetrics: (fields.performanceMetrics ?? [])
+          .filter((m) => m.label.trim().length > 0)
+          .slice(0, 8)
+          .map((m) => ({
+            label: m.label.trim().slice(0, 40),
+            score: Math.max(0, Math.min(100, Number.isFinite(Number(m.score)) ? Number(m.score) : 0)),
+            unit: (m.unit ?? '%').trim().slice(0, 16),
+          })),
+        status: fields.status,
+        featured: Boolean(fields.featured),
+        sortOrder: Number.isFinite(Number(fields.sortOrder)) ? Number(fields.sortOrder) : 0,
+      };
+
+      if (hasAnyDangerousMarkup(sanitized)) {
+        throw new Error('Project fields cannot contain HTML script, iframe, or event-handler code.');
+      }
+
+      const path = `projects/${id}`;
+      try {
         const ref = doc(db, 'projects', id);
         if (isNew) {
           await setDoc(ref, {
@@ -1002,7 +1162,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           });
         }
       } catch (error) {
-        handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+        handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1019,7 +1179,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         await deleteDoc(doc(db, 'projects', id));
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `projects/${id}`);
+        handleFirestoreError(error, OperationType.DELETE, `projects/${id}`, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1033,22 +1193,53 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!isAdmin || !user) {
         throw new Error('Unauthorized: Studio admin authentication required.');
       }
+
+      const safeName = category.name.trim().slice(0, 80);
+      if (!safeName) {
+        throw new Error('Category Name is required.');
+      }
+
+      const cleanedSlug = category.slug
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+        .slice(0, 80);
+      const nameSlug = safeName
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+        .slice(0, 80);
+      const idSlug = category.id
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+        .slice(0, 80);
+
+      const sanitized = {
+        name: safeName,
+        slug: cleanedSlug || nameSlug || idSlug || `cat-${Date.now()}`,
+        description: (category.description ?? '').trim().slice(0, 300),
+        sortOrder: Number.isFinite(Number(category.sortOrder)) ? Number(category.sortOrder) : 0,
+      };
+
+      if (hasAnyDangerousMarkup(sanitized)) {
+        throw new Error('Category fields cannot contain HTML script, iframe, or event-handler code.');
+      }
+
       const path = `categories/${category.id}`;
       try {
         const ref = doc(db, 'categories', category.id);
         await setDoc(
           ref,
           {
-            name: category.name.trim().slice(0, 80),
-            slug: category.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 80),
-            description: (category.description ?? '').trim().slice(0, 300),
-            sortOrder: Number(category.sortOrder) || 0,
+            ...sanitized,
             updatedAt: serverTimestamp(),
           },
           { merge: true }
         );
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, path);
+        handleFirestoreError(error, OperationType.WRITE, path, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1065,7 +1256,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         await deleteDoc(doc(db, 'categories', id));
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `categories/${id}`);
+        handleFirestoreError(error, OperationType.DELETE, `categories/${id}`, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1079,24 +1270,45 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!isAdmin || !user) {
         throw new Error('Unauthorized: Studio admin authentication required.');
       }
+
+      const safeTitle = service.title.trim().slice(0, 120);
+      const safeDescription = service.description.trim().slice(0, 1200);
+      if (!safeTitle || !safeDescription) {
+        throw new Error('Service Title and Description are required.');
+      }
+
+      const rawImageUrl = (service.imageUrl ?? '').trim();
+      const safeImageUrl = sanitizeImageUrl(rawImageUrl).slice(0, 2000);
+      if (rawImageUrl && !safeImageUrl) {
+        throw new Error('Service Visual URL must start with https://, http://, or /.');
+      }
+
+      const sanitized = {
+        title: safeTitle,
+        description: safeDescription,
+        imageUrl: safeImageUrl,
+        iconName: (service.iconName ?? 'Layers').trim().slice(0, 60),
+        sortOrder: Number.isFinite(Number(service.sortOrder)) ? Number(service.sortOrder) : 0,
+        visible: Boolean(service.visible),
+      };
+
+      if (hasAnyDangerousMarkup(sanitized)) {
+        throw new Error('Service fields cannot contain HTML script, iframe, or event-handler code.');
+      }
+
       const path = `services/${service.id}`;
       try {
         const ref = doc(db, 'services', service.id);
         await setDoc(
           ref,
           {
-            title: service.title.trim().slice(0, 120),
-            description: service.description.trim().slice(0, 1200),
-            imageUrl: sanitizeImageUrl(service.imageUrl).slice(0, 2000),
-            iconName: (service.iconName ?? 'Layers').trim().slice(0, 60),
-            sortOrder: Number(service.sortOrder) || 0,
-            visible: Boolean(service.visible),
+            ...sanitized,
             updatedAt: serverTimestamp(),
           },
           { merge: true }
         );
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, path);
+        handleFirestoreError(error, OperationType.WRITE, path, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1113,7 +1325,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         await deleteDoc(doc(db, 'services', id));
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `services/${id}`);
+        handleFirestoreError(error, OperationType.DELETE, `services/${id}`, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1127,25 +1339,46 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!isAdmin || !user) {
         throw new Error('Unauthorized: Studio admin authentication required.');
       }
+
+      const safeQuote = testimonial.quote.trim().slice(0, 600);
+      const safeAuthorName = testimonial.authorName.trim().slice(0, 100);
+      const safeAuthorRole = testimonial.authorRole.trim().slice(0, 120);
+      if (safeQuote.length < 10) {
+        throw new Error('Quote must be at least 10 characters long.');
+      }
+      if (!safeAuthorName || !safeAuthorRole) {
+        throw new Error('Author name and role are required.');
+      }
+
+      const sanitized = {
+        quote: safeQuote,
+        authorName: safeAuthorName,
+        authorRole: safeAuthorRole,
+        company: (testimonial.company ?? '').trim().slice(0, 120),
+        projectTitle: (testimonial.projectTitle ?? '').trim().slice(0, 120),
+        sortOrder: Number.isFinite(Number(testimonial.sortOrder)) ? Number(testimonial.sortOrder) : 0,
+        visible: Boolean(testimonial.visible),
+      };
+
+      if (hasAnyDangerousMarkup(sanitized)) {
+        throw new Error(
+          'Testimonial fields cannot contain HTML script, iframe, or event-handler code.'
+        );
+      }
+
       const path = `testimonials/${testimonial.id}`;
       try {
         const ref = doc(db, 'testimonials', testimonial.id);
         await setDoc(
           ref,
           {
-            quote: testimonial.quote.trim().slice(0, 600),
-            authorName: testimonial.authorName.trim().slice(0, 100),
-            authorRole: testimonial.authorRole.trim().slice(0, 120),
-            company: (testimonial.company ?? '').trim().slice(0, 120),
-            projectTitle: (testimonial.projectTitle ?? '').trim().slice(0, 120),
-            sortOrder: Number(testimonial.sortOrder) || 0,
-            visible: Boolean(testimonial.visible),
+            ...sanitized,
             updatedAt: serverTimestamp(),
           },
           { merge: true }
         );
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, path);
+        handleFirestoreError(error, OperationType.WRITE, path, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1162,7 +1395,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         await deleteDoc(doc(db, 'testimonials', id));
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `testimonials/${id}`);
+        handleFirestoreError(error, OperationType.DELETE, `testimonials/${id}`, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1179,58 +1412,86 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!isAdmin || !user) {
         throw new Error('Unauthorized: Studio admin authentication required.');
       }
+
+      const allowedKeys = new Set(ALLOWED_SITE_CONTENT_KEYS[docId]);
+      const cleanData = Object.fromEntries(
+        Object.entries(data).filter(([k, v]) => v !== undefined && allowedKeys.has(k))
+      ) as Record<string, unknown>;
+
+      if (docId === 'home' && typeof cleanData.logoUrl === 'string') {
+        const raw = cleanData.logoUrl.trim();
+        const safe = sanitizeImageUrl(raw).slice(0, 2000);
+        if (raw && !safe) {
+          throw new Error('Logo URL must start with https://, http://, or /.');
+        }
+        cleanData.logoUrl = safe;
+      }
+      if (docId === 'about' && typeof cleanData.profilePhotoUrl === 'string') {
+        const raw = cleanData.profilePhotoUrl.trim();
+        const safe = sanitizeImageUrl(raw).slice(0, 2000);
+        if (raw && !safe) {
+          throw new Error('Portrait Image URL must start with https://, http://, or /.');
+        }
+        cleanData.profilePhotoUrl = safe;
+      }
+      if (docId === 'contact') {
+        for (const [key, label] of [
+          ['linkedin', 'LinkedIn URL'],
+          ['behance', 'Behance URL'],
+          ['instagram', 'Instagram URL'],
+        ] as const) {
+          if (typeof cleanData[key] === 'string') {
+            const raw = (cleanData[key] as string).trim();
+            const safe = sanitizeHref(raw).slice(0, 300);
+            if (raw && !safe) {
+              throw new Error(`${label} must be a valid URL starting with https:// or http://.`);
+            }
+            cleanData[key] = safe;
+          }
+        }
+        if (Array.isArray(cleanData.otherLinks)) {
+          cleanData.otherLinks = cleanData.otherLinks
+            .map((l: { label?: string; url?: string }) => ({
+              label: (l.label ?? '').trim().slice(0, 60),
+              url: sanitizeHref(l.url).slice(0, 300),
+            }))
+            .filter((l: { label: string; url: string }) => Boolean(l.label && l.url))
+            .slice(0, 8);
+        }
+      }
+      if (docId === 'settings') {
+        if (typeof cleanData.logoUrl === 'string') {
+          const raw = cleanData.logoUrl.trim();
+          const safe = sanitizeImageUrl(raw).slice(0, 2000);
+          if (raw && !safe) {
+            throw new Error('Brand Logo URL must start with https://, http://, or /.');
+          }
+          cleanData.logoUrl = safe;
+        }
+        if (typeof cleanData.ogImage === 'string') {
+          const raw = cleanData.ogImage.trim();
+          const safe = sanitizeImageUrl(raw).slice(0, 2000);
+          if (raw && !safe) {
+            throw new Error('Open Graph Image URL must start with https://, http://, or /.');
+          }
+          cleanData.ogImage = safe;
+        }
+      }
+
+      if (hasAnyDangerousMarkup(cleanData)) {
+        throw new Error('Content fields cannot contain HTML script, iframe, or event-handler code.');
+      }
+
       const path = `siteContent/${docId}`;
       try {
         const ref = doc(db, 'siteContent', docId);
-        const cleanData = Object.fromEntries(
-          Object.entries(data).filter(([, v]) => v !== undefined)
-        ) as Record<string, unknown>;
-
-        if (docId === 'home' && typeof cleanData.logoUrl === 'string') {
-          cleanData.logoUrl = sanitizeImageUrl(cleanData.logoUrl).slice(0, 2000);
-        }
-        if (docId === 'about' && typeof cleanData.profilePhotoUrl === 'string') {
-          cleanData.profilePhotoUrl = sanitizeImageUrl(cleanData.profilePhotoUrl).slice(0, 2000);
-        }
-        if (docId === 'contact') {
-          if (typeof cleanData.linkedin === 'string') {
-            cleanData.linkedin = sanitizeHref(cleanData.linkedin).slice(0, 300);
-          }
-          if (typeof cleanData.behance === 'string') {
-            cleanData.behance = sanitizeHref(cleanData.behance).slice(0, 300);
-          }
-          if (typeof cleanData.instagram === 'string') {
-            cleanData.instagram = sanitizeHref(cleanData.instagram).slice(0, 300);
-          }
-          if (Array.isArray(cleanData.otherLinks)) {
-            cleanData.otherLinks = cleanData.otherLinks
-              .map((l: { label?: string; url?: string }) => ({
-                label: (l.label ?? '').trim().slice(0, 60),
-                url: sanitizeHref(l.url).slice(0, 300),
-              }))
-              .filter((l: { label: string; url: string }) => Boolean(l.label && l.url))
-              .slice(0, 8);
-          }
-        }
-        if (docId === 'settings') {
-          if (typeof cleanData.logoUrl === 'string') {
-            cleanData.logoUrl = sanitizeImageUrl(cleanData.logoUrl).slice(0, 2000);
-          }
-          if (typeof cleanData.ogImage === 'string') {
-            cleanData.ogImage = sanitizeImageUrl(cleanData.ogImage).slice(0, 2000);
-          }
-          delete cleanData.googleSiteVerification;
-          delete cleanData.bingSiteVerification;
-          delete cleanData.gaMeasurementId;
-        }
-
         await setDoc(ref, {
           ...cleanData,
           docType: docId,
           updatedAt: serverTimestamp(),
         });
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, path);
+        handleFirestoreError(error, OperationType.WRITE, path, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1244,22 +1505,36 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!isAdmin || !user) {
         throw new Error('Unauthorized: Studio admin authentication required.');
       }
-      const path = `media/${asset.id}`;
+      const { id, ...rest } = asset;
+      const safeUrl = sanitizeImageUrl(rest.url).slice(0, 2000);
+      if (!safeUrl) {
+        throw new Error('Media asset must have a valid image URL.');
+      }
+      const sanitized = {
+        name: (rest.name.trim() || 'image').slice(0, 180),
+        url: safeUrl,
+        storagePath: (rest.storagePath ?? '').trim().slice(0, 500),
+        mimeType: rest.mimeType.trim().slice(0, 100),
+        sizeBytes:
+          Number.isFinite(Number(rest.sizeBytes)) && Number(rest.sizeBytes) > 0
+            ? Number(rest.sizeBytes)
+            : 1,
+        alt: (rest.alt ?? '').trim().slice(0, 300),
+        folder: (rest.folder ?? 'General').trim().slice(0, 80),
+        uploadedBy: user.uid,
+      };
+      if (hasAnyDangerousMarkup(sanitized)) {
+        throw new Error('Media metadata cannot contain HTML script or event-handler code.');
+      }
+
+      const path = `media/${id}`;
       try {
-        const { id, ...rest } = asset;
         await setDoc(doc(db, 'media', id), {
-          name: rest.name.trim().slice(0, 180),
-          url: sanitizeImageUrl(rest.url).slice(0, 2000),
-          storagePath: (rest.storagePath ?? '').trim().slice(0, 500),
-          mimeType: rest.mimeType.trim().slice(0, 100),
-          sizeBytes: Number(rest.sizeBytes) || 0,
-          alt: (rest.alt ?? '').trim().slice(0, 300),
-          folder: (rest.folder ?? 'General').trim().slice(0, 80),
-          uploadedBy: user.uid,
+          ...sanitized,
           createdAt: serverTimestamp(),
         });
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, path);
+        handleFirestoreError(error, OperationType.CREATE, path, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1276,7 +1551,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         await deleteDoc(doc(db, 'media', id));
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `media/${id}`);
+        handleFirestoreError(error, OperationType.DELETE, `media/${id}`, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1334,7 +1609,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         await updateDoc(doc(db, 'enquiries', id), { status });
       } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `enquiries/${id}`);
+        handleFirestoreError(error, OperationType.UPDATE, `enquiries/${id}`, isAdmin);
       }
     },
     [isAdmin, user]
@@ -1351,11 +1626,16 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         await deleteDoc(doc(db, 'enquiries', id));
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `enquiries/${id}`);
+        handleFirestoreError(error, OperationType.DELETE, `enquiries/${id}`, isAdmin);
       }
     },
     [isAdmin, user]
   );
+
+  const needsInitialSeed =
+    !loading &&
+    (!hasFirestoreContent ||
+      (firestoreCategories.length === 0 && firestoreServices.length === 0 && !firestoreHome));
 
   // Merge Firestore live records with initial showcase defaults if Firestore hasn't been seeded yet
   const projects = useMemo(
@@ -1374,13 +1654,13 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const categories = useMemo(
-    () => (firestoreCategories.length > 0 || hasFirestoreContent ? firestoreCategories : DEFAULT_CATEGORIES),
-    [firestoreCategories, hasFirestoreContent]
+    () => (firestoreCategories.length > 0 ? firestoreCategories : DEFAULT_CATEGORIES),
+    [firestoreCategories]
   );
 
   const services = useMemo(
-    () => (firestoreServices.length > 0 || hasFirestoreContent ? firestoreServices : DEFAULT_SERVICES),
-    [firestoreServices, hasFirestoreContent]
+    () => (firestoreServices.length > 0 ? firestoreServices : DEFAULT_SERVICES),
+    [firestoreServices]
   );
 
   const visibleServices = useMemo(
@@ -1475,6 +1755,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     requestCodeRecovery,
     loading,
     hasFirestoreContent,
+    needsInitialSeed,
     projects,
     publishedProjects,
     featuredProjects,

@@ -61,7 +61,12 @@ export const AdminAboutEditor: React.FC = () => {
 
   const handleManualPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !user) return;
+    if (!file) return;
+    if (!user) {
+      setPhotoError('Please sign in with an authorized studio account to upload images.');
+      e.target.value = '';
+      return;
+    }
     setPhotoError(null);
     setUploadingPhoto(true);
     setPhotoProgress(0);
@@ -837,7 +842,12 @@ export const AdminSettingsEditor: React.FC = () => {
 
   const handleManualLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !user) return;
+    if (!file) return;
+    if (!user) {
+      setLogoError('Please sign in with an authorized studio account to upload images.');
+      e.target.value = '';
+      return;
+    }
     setLogoError(null);
     setUploadingLogo(true);
     setLogoProgress(0);
@@ -875,13 +885,24 @@ export const AdminSettingsEditor: React.FC = () => {
     setSaving(true);
     try {
       await saveSiteContent('settings', {
-        ...settingsContent,
         docType: 'settings',
         brandName: brandName.trim().slice(0, 80),
         studioName: studioName.trim().slice(0, 80),
         logoUrl: logoUrl.trim().slice(0, 2000),
         seoTitle: seoTitle.trim().slice(0, 120),
         seoDescription: seoDescription.trim().slice(0, 300),
+        seoKeywords: settingsContent.seoKeywords ?? '',
+        ogImage: settingsContent.ogImage,
+        ogSiteName: settingsContent.ogSiteName,
+        twitterCard: settingsContent.twitterCard,
+        projectsSeoTitle: settingsContent.projectsSeoTitle ?? '',
+        projectsSeoDescription: settingsContent.projectsSeoDescription ?? '',
+        servicesSeoTitle: settingsContent.servicesSeoTitle ?? '',
+        servicesSeoDescription: settingsContent.servicesSeoDescription ?? '',
+        aboutSeoTitle: settingsContent.aboutSeoTitle ?? '',
+        aboutSeoDescription: settingsContent.aboutSeoDescription ?? '',
+        contactSeoTitle: settingsContent.contactSeoTitle ?? '',
+        contactSeoDescription: settingsContent.contactSeoDescription ?? '',
       });
       setSavedToast(true);
       window.setTimeout(() => setSavedToast(false), 2500);

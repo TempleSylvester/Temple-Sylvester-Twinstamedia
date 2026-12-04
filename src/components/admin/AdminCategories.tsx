@@ -39,7 +39,11 @@ export const AdminCategories: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing || !name.trim()) return;
+    if (!editing) return;
+    if (!name.trim()) {
+      setErrorMsg('Please enter a category name before saving.');
+      return;
+    }
     setErrorMsg(null);
     setSaving(true);
     try {
@@ -164,7 +168,10 @@ export const AdminCategories: React.FC = () => {
               <input
                 type="number"
                 value={sortOrder}
-                onChange={(e) => setSortOrder(Number(e.target.value))}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  setSortOrder(Number.isFinite(n) ? n : 0);
+                }}
                 className="w-full px-3 py-2 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 rounded-lg text-sm text-[#170000] dark:text-[#F7F2F2] font-mono-tabular focus:outline-none focus:border-[#AA0000]"
               />
             </div>

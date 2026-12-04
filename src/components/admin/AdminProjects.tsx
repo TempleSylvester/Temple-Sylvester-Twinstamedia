@@ -76,6 +76,7 @@ export const AdminProjects: React.FC = () => {
     const firstCat = categories[0];
     const nextOrder = projects.length + 1;
     const draftId = `proj-${Date.now()}`;
+    setActionError(null);
     setIsNew(true);
     setEditing({
       id: draftId,
@@ -116,12 +117,14 @@ export const AdminProjects: React.FC = () => {
   };
 
   const openEdit = (p: ProjectItem) => {
+    const fallbackCat = categories[0];
+    setActionError(null);
     setIsNew(false);
     setEditing(p);
     setTitle(p.title);
     setSlug(p.slug);
     setClient(p.client ?? '');
-    setCategoryId(p.categoryId);
+    setCategoryId(p.categoryId || fallbackCat?.id || 'brand-identity');
     setYear(p.year);
     setShortDescription(p.shortDescription);
     setOverview(p.overview ?? '');
@@ -143,7 +146,8 @@ export const AdminProjects: React.FC = () => {
   const buildPayload = (
     overrideStatus?: ProjectStatus
   ): Omit<ProjectItem, 'createdAt' | 'updatedAt'> => {
-    const selectedCat = categories.find((c) => c.id === categoryId);
+    const fallbackCat = categories[0];
+    const selectedCat = categories.find((c) => c.id === categoryId) ?? fallbackCat;
     const resolvedSlug =
       (slug || title)
         .trim()
@@ -156,9 +160,9 @@ export const AdminProjects: React.FC = () => {
       title: title.trim(),
       slug: resolvedSlug,
       client: client.trim(),
-      categoryId: selectedCat?.id ?? categoryId,
-      categoryName: selectedCat?.name ?? 'Brand Identity',
-      year: year.trim(),
+      categoryId: selectedCat?.id || categoryId || 'brand-identity',
+      categoryName: selectedCat?.name || 'Brand Identity',
+      year: year.trim() || String(new Date().getFullYear()),
       shortDescription: shortDescription.trim(),
       overview: overview.trim(),
       objectives: objectives.trim(),
@@ -179,7 +183,15 @@ export const AdminProjects: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent, overrideStatus?: ProjectStatus) => {
     e.preventDefault();
-    if (!editing || !title.trim() || !shortDescription.trim()) return;
+    if (!editing) return;
+    if (!title.trim()) {
+      setActionError('Please enter a Project Title before saving.');
+      return;
+    }
+    if (!shortDescription.trim()) {
+      setActionError('Please enter a Short Gallery Description before saving.');
+      return;
+    }
     setActionError(null);
     setSaving(true);
     try {
@@ -259,7 +271,10 @@ export const AdminProjects: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setEditing(null)}
+              onClick={() => {
+                setActionError(null);
+                setEditing(null);
+              }}
               className="px-3.5 py-2 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 text-xs text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white rounded-lg cursor-pointer"
             >
               Back to List
@@ -321,7 +336,7 @@ export const AdminProjects: React.FC = () => {
               <div>
                 <label className={labelClass}>Category *</label>
                 <select
-                  value={categoryId}
+                  value={categories.some((c) => c.id === categoryId) ? categoryId : categories[0]?.id ?? ''}
                   onChange={(e) => setCategoryId(e.target.value)}
                   className={inputClass}
                 >
@@ -389,7 +404,10 @@ export const AdminProjects: React.FC = () => {
                 <input
                   type="number"
                   value={sortOrder}
-                  onChange={(e) => setSortOrder(Number(e.target.value))}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setSortOrder(Number.isFinite(n) ? n : 0);
+                  }}
                   className={`${inputClass} font-mono-tabular`}
                 />
               </div>
@@ -449,17 +467,17 @@ export const AdminProjects: React.FC = () => {
                     Gallery Images ({galleryItems.length}/16)
                   </p>
                   <p className="text-xs text-[#5E4A4A] dark:text-[#B8A6A6]">
-                    Add multiple mockups and arrange their exact display order.
+                    Upload or select multiple mockups at once and arrange their exact display order.
                   </p>
                 </div>
                 <button
                   type="button"
                   disabled={galleryItems.length >= 16}
                   onClick={() => setPickerTarget('gallery')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#690000] hover:bg-[#AA0000] disabled:opacity-40 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#690000] hover:bg-[#AA0000] disabled:opacity-40 text-white text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Add Gallery Image</span>
+                  <span>Add Gallery Images</span>
                 </button>
               </div>
 
@@ -773,10 +791,25 @@ export const AdminProjects: React.FC = () => {
         <MediaPickerModal
           isOpen={pickerTarget !== null}
           defaultFolder="Projects"
+          multiple={pickerTarget === 'gallery'}
+          maxSelect={pickerTarget === 'gallery' ? Math.max(0, 16 - galleryItems.length) : 1}
           onSelect={(url) => {
             if (pickerTarget === 'cover') setCoverImageUrl(url);
             if (pickerTarget === 'gallery') {
-              setGalleryItems((prev) => [...prev, { url, caption: '' }]);
+              setGalleryItems((prev) =>
+                prev.length >= 16 ? prev : [...prev, { url, caption: '' }]
+              );
+            }
+          }}
+          onSelectMultiple={(urls) => {
+            if (pickerTarget === 'gallery') {
+              setGalleryItems((prev) => {
+                const remaining = Math.max(0, 16 - prev.length);
+                const additions = urls.slice(0, remaining).map((url) => ({ url, caption: '' }));
+                return [...prev, ...additions];
+              });
+            } else if (pickerTarget === 'cover' && urls[0]) {
+              setCoverImageUrl(urls[0]);
             }
           }}
           onClose={() => setPickerTarget(null)}

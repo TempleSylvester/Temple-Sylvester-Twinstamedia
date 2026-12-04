@@ -205,7 +205,8 @@ export const ProjectDetailPage: React.FC = () => {
   ].filter((sec) => Boolean(sec.content && sec.content.trim().length > 0));
 
   const metricsData = project.performanceMetrics ?? [];
-  const currentImage = gallery[activeSlide] ?? gallery[0];
+  const safeActiveSlide = gallery.length > 0 ? Math.min(activeSlide, gallery.length - 1) : 0;
+  const currentImage = gallery[safeActiveSlide];
 
   const chartGridColor = isDark ? 'rgba(170, 0, 0, 0.22)' : 'rgba(105, 0, 0, 0.14)';
   const chartTickColor = isDark ? '#C5AAAA' : '#4D2D2D';
@@ -455,7 +456,7 @@ export const ProjectDetailPage: React.FC = () => {
           </h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             {project.colorPalette.map((entry, idx) => {
-              const hexMatch = entry.match(/#[0-9A-Fa-f]{3,8}/);
+              const hexMatch = entry.match(/#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{3})\b/);
               const hex = hexMatch ? hexMatch[0] : '#690000';
               return (
                 <div
@@ -487,12 +488,12 @@ export const ProjectDetailPage: React.FC = () => {
             </h2>
             <div className="flex items-center gap-3">
               <span className="font-mono-tabular text-xs text-[#6E4A4A] dark:text-[#B09494]">
-                {String(activeSlide + 1).padStart(2, '0')} /{' '}
+                {String(safeActiveSlide + 1).padStart(2, '0')} /{' '}
                 {String(gallery.length).padStart(2, '0')}
               </span>
               <button
                 type="button"
-                onClick={() => setLightboxIndex(activeSlide)}
+                onClick={() => setLightboxIndex(safeActiveSlide)}
                 aria-label="View current image fullscreen"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-[#170000] hover:border-[#AA0000] border border-[#690000]/20 dark:border-[#AA0000]/30 rounded-lg text-xs text-[#170000] dark:text-[#F7F2F2] transition-colors cursor-pointer"
               >
@@ -526,7 +527,7 @@ export const ProjectDetailPage: React.FC = () => {
             <div className="relative aspect-[16/10] w-full bg-[#F3EAEA] dark:bg-[#0D0000] overflow-hidden">
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
-                  key={`${currentImage.url}-${activeSlide}`}
+                  key={`${currentImage.url}-${safeActiveSlide}`}
                   initial={{ opacity: 0, x: slideDirection * 24 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: slideDirection * -24 }}
@@ -535,7 +536,7 @@ export const ProjectDetailPage: React.FC = () => {
                 >
                   <button
                     type="button"
-                    onClick={() => setLightboxIndex(activeSlide)}
+                    onClick={() => setLightboxIndex(safeActiveSlide)}
                     aria-label="Open high-resolution lightbox"
                     className="relative w-full h-full block cursor-zoom-in"
                   >
@@ -549,13 +550,13 @@ export const ProjectDetailPage: React.FC = () => {
                       <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#F3EAEA] to-[#FAF6F6] dark:from-[#240202] dark:to-[#170000]">
                         <Layers className="w-8 h-8 text-[#AA0000] dark:text-[#E84848] mb-2" />
                         <p className="text-xs text-[#6E4A4A] dark:text-[#B09494]">
-                          {currentImage.caption || `${project.title} — Plate ${activeSlide + 1}`}
+                          {currentImage.caption || `${project.title} — Plate ${safeActiveSlide + 1}`}
                         </p>
                       </div>
                     ) : (
                       <img
                         src={currentImage.url}
-                        alt={currentImage.caption || `${project.title} — Plate ${activeSlide + 1}`}
+                        alt={currentImage.caption || `${project.title} — Plate ${safeActiveSlide + 1}`}
                         decoding="async"
                         referrerPolicy="no-referrer"
                         onLoad={() => setSlideLoaded(true)}
@@ -597,7 +598,7 @@ export const ProjectDetailPage: React.FC = () => {
             {/* Caption & Progress Bar */}
             <div className="px-6 py-4 bg-white dark:bg-[#170000] border-t border-[#690000]/12 dark:border-[#AA0000]/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <p className="text-sm text-[#4D2D2D] dark:text-[#DCC8C8]">
-                {currentImage.caption || `${project.title} — Plate ${activeSlide + 1}`}
+                {currentImage.caption || `${project.title} — Plate ${safeActiveSlide + 1}`}
               </p>
               {gallery.length > 1 && (
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -608,7 +609,7 @@ export const ProjectDetailPage: React.FC = () => {
                       onClick={() => goToSlide(idx)}
                       aria-label={`Go to image ${idx + 1}`}
                       className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                        idx === activeSlide
+                        idx === safeActiveSlide
                           ? 'w-7 bg-[#AA0000]'
                           : 'w-2.5 bg-[#690000]/25 dark:bg-[#AA0000]/30 hover:bg-[#AA0000]/60'
                       }`}
@@ -632,7 +633,7 @@ export const ProjectDetailPage: React.FC = () => {
                     onClick={() => goToSlide(idx)}
                     aria-label={`Select image ${idx + 1}`}
                     className={`relative aspect-[4/3] rounded-xl overflow-hidden border bg-white dark:bg-[#170000] transition-all cursor-pointer ${
-                      idx === activeSlide
+                      idx === safeActiveSlide
                         ? 'border-[#AA0000] ring-2 ring-[#AA0000]/40'
                         : 'border-[#690000]/15 dark:border-[#AA0000]/25 opacity-65 hover:opacity-100'
                     }`}

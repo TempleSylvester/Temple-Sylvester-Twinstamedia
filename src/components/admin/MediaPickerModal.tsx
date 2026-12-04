@@ -1,28 +1,53 @@
-import React, { useMemo, useState } from 'react';
-import { Image as ImageIcon, Search, Upload, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Image as ImageIcon, Search, Upload, X } from 'lucide-react';
 import { usePortfolio } from '../../context/PortfolioContext';
-import { isCloudinaryConfigured, uploadImageToStorage } from '../../lib/storageUpload';
+import {
+  isCloudinaryConfigured,
+  uploadImageToStorage,
+  validateImageFile,
+} from '../../lib/storageUpload';
 import { sanitizeImageUrl } from '../../lib/urlSafety';
 
 interface MediaPickerModalProps {
   isOpen: boolean;
   defaultFolder?: string;
+  multiple?: boolean;
+  maxSelect?: number;
   onSelect: (url: string) => void;
+  onSelectMultiple?: (urls: string[]) => void;
   onClose: () => void;
 }
 
 export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
   isOpen,
   defaultFolder = 'Projects',
+  multiple = false,
+  maxSelect,
   onSelect,
+  onSelectMultiple,
   onClose,
 }) => {
   const { mediaAssets, saveMediaRecord, user } = usePortfolio();
   const [search, setSearch] = useState('');
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState<{ current: number; total: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [customUrl, setCustomUrl] = useState('');
+  const [selectedUrls, setSelectedUrls] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSelectedUrls([]);
+      setErrorMsg(null);
+      setNoticeMsg(null);
+      setCustomUrl('');
+      setSearch('');
+      setUploadStatus(null);
+      setProgress(0);
+    }
+  }, [isOpen]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -37,64 +62,169 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
 
   if (!isOpen) return null;
 
+  const commitUrls = (urls: string[]) => {
+    const clean = urls.filter(Boolean);
+    if (clean.length === 0) return;
+    if (multiple && onSelectMultiple) {
+      onSelectMultiple(clean);
+    } else {
+      onSelect(clean[0]);
+    }
+    onClose();
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const rawFiles = Array.from(e.target.files ?? []);
+    if (!rawFiles.length) return;
     if (!user) {
       setErrorMsg('Please sign in with an authorized studio account to upload images.');
       e.target.value = '';
       return;
     }
 
+    if (multiple && typeof maxSelect === 'number' && maxSelect <= 0) {
+      setErrorMsg('Gallery limit reached (16 images maximum). Remove an image before adding more.');
+      e.target.value = '';
+      return;
+    }
+
+    let filesToUpload = multiple ? rawFiles : [rawFiles[0]];
+    setNoticeMsg(null);
+    if (multiple && typeof maxSelect === 'number' && rawFiles.length > maxSelect) {
+      filesToUpload = rawFiles.slice(0, maxSelect);
+      setNoticeMsg(
+        `Only the first ${maxSelect} image${maxSelect === 1 ? '' : 's'} were queued to stay within the 16-image gallery limit.`
+      );
+    }
+
     setErrorMsg(null);
     setUploading(true);
     setProgress(0);
+
+    const uploadedUrls: string[] = [];
+    const failures: string[] = [];
+
     try {
-      const uploaded = await uploadImageToStorage(file, defaultFolder, setProgress);
-      const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      await saveMediaRecord({
-        id,
-        name: uploaded.name,
-        url: uploaded.url,
-        storagePath: uploaded.storagePath,
-        mimeType: uploaded.mimeType,
-        sizeBytes: uploaded.sizeBytes,
-        alt: uploaded.name.replace(/\.[^.]+$/, ''),
-        folder: defaultFolder,
-        uploadedBy: user.uid,
-      });
-      onSelect(uploaded.url);
-      onClose();
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Unable to upload this image right now. Please try again or paste an image URL below.'
-      );
+      for (let i = 0; i < filesToUpload.length; i++) {
+        const file = filesToUpload[i];
+        setUploadStatus({ current: i + 1, total: filesToUpload.length });
+        setProgress(0);
+
+        const validationError = validateImageFile(file);
+        if (validationError) {
+          failures.push(`${file.name}: ${validationError}`);
+          continue;
+        }
+
+        try {
+          const uploaded = await uploadImageToStorage(file, defaultFolder, setProgress);
+          const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          await saveMediaRecord({
+            id,
+            name: uploaded.name,
+            url: uploaded.url,
+            storagePath: uploaded.storagePath,
+            mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.sizeBytes,
+            alt: uploaded.name.replace(/\.[^.]+$/, ''),
+            folder: defaultFolder,
+            uploadedBy: user.uid,
+          });
+          uploadedUrls.push(uploaded.url);
+        } catch (err) {
+          failures.push(
+            `${file.name}: ${
+              err instanceof Error
+                ? err.message
+                : 'Unable to upload this image right now.'
+            }`
+          );
+        }
+      }
+
+      if (uploadedUrls.length > 0 && failures.length === 0) {
+        commitUrls(uploadedUrls);
+        return;
+      }
+
+      if (uploadedUrls.length > 0) {
+        if (multiple && onSelectMultiple) {
+          onSelectMultiple(uploadedUrls);
+        } else {
+          onSelect(uploadedUrls[0]);
+        }
+        setNoticeMsg(
+          `${uploadedUrls.length} image${uploadedUrls.length === 1 ? ' was' : 's were'} uploaded and added.`
+        );
+      }
+
+      if (failures.length > 0) {
+        setErrorMsg(failures[0]);
+      }
     } finally {
       setUploading(false);
       setProgress(0);
+      setUploadStatus(null);
       e.target.value = '';
     }
   };
+
+  const toggleSelectExisting = (thumbUrl: string) => {
+    if (!multiple) {
+      onSelect(thumbUrl);
+      onClose();
+      return;
+    }
+
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setSelectedUrls((prev) => {
+      if (prev.includes(thumbUrl)) {
+        return prev.filter((u) => u !== thumbUrl);
+      }
+      if (typeof maxSelect === 'number' && prev.length >= maxSelect) {
+        setNoticeMsg(
+          `You can add up to ${maxSelect} more image${maxSelect === 1 ? '' : 's'} to this gallery.`
+        );
+        return prev;
+      }
+      return [...prev, thumbUrl];
+    });
+  };
+
+  const uploadButtonLabel = uploading
+    ? uploadStatus && uploadStatus.total > 1
+      ? `Uploading ${uploadStatus.current}/${uploadStatus.total} (${progress}%)`
+      : `Uploading ${progress}%`
+    : multiple
+      ? 'Upload New Images'
+      : 'Upload New Image';
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Select or upload media"
+      aria-label={multiple ? 'Select or upload images' : 'Select or upload media'}
       className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-white dark:bg-[#170000] border border-[#690000]/25 dark:border-white/15 rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
         <div className="px-6 py-4 border-b border-[#690000]/15 dark:border-white/10 flex items-center justify-between gap-4">
-          <h2 className="font-display text-lg font-semibold text-[#170000] dark:text-[#F7F2F2]">
-            Select or Upload Image
-          </h2>
+          <div>
+            <h2 className="font-display text-lg font-semibold text-[#170000] dark:text-[#F7F2F2]">
+              {multiple ? 'Select or Upload Images' : 'Select or Upload Image'}
+            </h2>
+            {multiple && (
+              <p className="text-xs text-[#5E4A4A] dark:text-[#B8A6A6] mt-0.5">
+                Upload multiple images at once or select multiple items from your Media Library
+                {typeof maxSelect === 'number' ? ` (${maxSelect} slot${maxSelect === 1 ? '' : 's'} remaining)` : ''}.
+              </p>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="w-9 h-9 rounded-lg hover:bg-[#690000]/10 dark:hover:bg-white/10 flex items-center justify-center text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer"
+            className="w-9 h-9 rounded-lg hover:bg-[#690000]/10 dark:hover:bg-white/10 flex items-center justify-center text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -111,8 +241,20 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
             </div>
           )}
 
+          {noticeMsg && (
+            <div
+              role="status"
+              className="p-3 rounded-lg bg-[#690000]/10 border border-[#690000]/30 text-xs text-[#170000] dark:text-[#F7F2F2]"
+            >
+              {noticeMsg}
+            </div>
+          )}
+
           {errorMsg && (
-            <div className="p-3.5 rounded-lg bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]">
+            <div
+              role="alert"
+              className="p-3.5 rounded-lg bg-[#AA0000]/12 border border-[#AA0000]/40 text-xs text-[#170000] dark:text-[#F7F2F2]"
+            >
               {errorMsg}
             </div>
           )}
@@ -121,9 +263,10 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
           <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
             <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#690000] hover:bg-[#AA0000] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0">
               <Upload className="w-4 h-4" />
-              <span>{uploading ? `Uploading ${progress}%` : 'Upload New Image'}</span>
+              <span>{uploadButtonLabel}</span>
               <input
                 type="file"
+                multiple={multiple}
                 accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
                 disabled={uploading}
                 onChange={handleFileUpload}
@@ -158,10 +301,9 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
               onClick={() => {
                 const safe = sanitizeImageUrl(customUrl);
                 if (!safe) return;
-                onSelect(safe);
-                onClose();
+                commitUrls([safe]);
               }}
-              className="px-4 py-2 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 hover:border-[#AA0000] disabled:opacity-40 text-xs font-medium text-[#170000] dark:text-[#F7F2F2] rounded-lg cursor-pointer"
+              className="px-4 py-2 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 hover:border-[#AA0000] disabled:opacity-40 text-xs font-medium text-[#170000] dark:text-[#F7F2F2] rounded-lg cursor-pointer whitespace-nowrap shrink-0"
             >
               Use URL
             </button>
@@ -175,24 +317,41 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
                 No uploaded images in your Media Library yet.
               </p>
               <p className="text-xs text-[#7D6666] dark:text-[#8E7A7A] mt-1">
-                Upload an image above or paste an image URL to add it to your Media Library.
+                {multiple
+                  ? 'Upload one or more images above, or paste an image URL to add them to this project.'
+                  : 'Upload an image above or paste an image URL to add it to your Media Library.'}
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
               {filtered.map((item) => {
                 const thumbUrl = sanitizeImageUrl(item.url);
+                const selectedIdx = thumbUrl ? selectedUrls.indexOf(thumbUrl) : -1;
+                const isSelected = selectedIdx !== -1;
+
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    aria-pressed={multiple ? isSelected : undefined}
                     onClick={() => {
                       if (!thumbUrl) return;
-                      onSelect(thumbUrl);
-                      onClose();
+                      toggleSelectExisting(thumbUrl);
                     }}
-                    className="group text-left bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/15 dark:border-white/12 hover:border-[#AA0000] rounded-xl overflow-hidden transition-colors cursor-pointer"
+                    className={`group relative text-left bg-[#FAF6F6] dark:bg-[#100000] border rounded-xl overflow-hidden transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-[#AA0000] ring-2 ring-[#AA0000]/35'
+                        : 'border-[#690000]/15 dark:border-white/12 hover:border-[#AA0000]'
+                    }`}
                   >
+                    {multiple && isSelected && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-2 right-2 z-10 inline-flex items-center justify-center w-6 h-6 rounded-md bg-[#AA0000] text-white text-[11px] font-mono-tabular font-semibold shadow-sm"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </span>
+                    )}
                     <div className="aspect-[4/3] bg-[#690000]/10 dark:bg-[#0D0000] overflow-hidden">
                       {thumbUrl ? (
                         <img
@@ -220,6 +379,40 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
             </div>
           )}
         </div>
+
+        {multiple && (
+          <div className="px-6 py-3.5 border-t border-[#690000]/15 dark:border-white/10 bg-[#FAF6F6] dark:bg-[#100000] flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs font-mono-tabular text-[#5E4A4A] dark:text-[#B8A6A6]">
+              {selectedUrls.length} image{selectedUrls.length === 1 ? '' : 's'} selected
+            </p>
+            <div className="flex items-center gap-2">
+              {selectedUrls.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedUrls([])}
+                  className="px-3 py-2 text-xs text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-2 border border-[#690000]/20 dark:border-white/15 rounded-lg text-xs text-[#5E4A4A] dark:text-[#B8A6A6] hover:text-[#170000] dark:hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={selectedUrls.length === 0}
+                onClick={() => commitUrls(selectedUrls)}
+                className="px-4 py-2 bg-[#690000] hover:bg-[#AA0000] disabled:opacity-40 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Add Selected ({selectedUrls.length})
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

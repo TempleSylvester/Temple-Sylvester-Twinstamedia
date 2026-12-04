@@ -81,7 +81,12 @@ export const AdminSeoManager: React.FC = () => {
 
   const handleOgUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !user) return;
+    if (!file) return;
+    if (!user) {
+      setErrorMsg('Please sign in with an authorized studio account to upload images.');
+      e.target.value = '';
+      return;
+    }
     setErrorMsg(null);
     setUploadingOg(true);
     setUploadProgress(0);

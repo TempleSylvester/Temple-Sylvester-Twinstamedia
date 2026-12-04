@@ -5,6 +5,7 @@ import {
   deleteImageFromStorage,
   isCloudinaryConfigured,
   uploadImageToStorage,
+  validateImageFile,
 } from '../../lib/storageUpload';
 import { sanitizeImageUrl } from '../../lib/urlSafety';
 import { MediaAssetItem } from '../../types/portfolio';
@@ -49,29 +50,42 @@ export const AdminMediaLibrary: React.FC = () => {
     setErrorMsg(null);
     setUploading(true);
 
+    const failures: string[] = [];
     try {
       for (const file of files) {
-        setProgress(0);
-        const uploaded = await uploadImageToStorage(file, uploadFolder, setProgress);
-        const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        await saveMediaRecord({
-          id,
-          name: uploaded.name,
-          url: uploaded.url,
-          storagePath: uploaded.storagePath,
-          mimeType: uploaded.mimeType,
-          sizeBytes: uploaded.sizeBytes,
-          alt: uploaded.name.replace(/\.[^.]+$/, ''),
-          folder: uploadFolder,
-          uploadedBy: user.uid,
-        });
+        const validationError = validateImageFile(file);
+        if (validationError) {
+          failures.push(`${file.name}: ${validationError}`);
+          continue;
+        }
+        try {
+          setProgress(0);
+          const uploaded = await uploadImageToStorage(file, uploadFolder, setProgress);
+          const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          await saveMediaRecord({
+            id,
+            name: uploaded.name,
+            url: uploaded.url,
+            storagePath: uploaded.storagePath,
+            mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.sizeBytes,
+            alt: uploaded.name.replace(/\.[^.]+$/, ''),
+            folder: uploadFolder,
+            uploadedBy: user.uid,
+          });
+        } catch (err) {
+          failures.push(
+            `${file.name}: ${
+              err instanceof Error
+                ? err.message
+                : 'Unable to upload this image right now.'
+            }`
+          );
+        }
       }
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Unable to upload this image right now. Please try again or paste a direct image URL.'
-      );
+      if (failures.length > 0) {
+        setErrorMsg(failures[0]);
+      }
     } finally {
       setUploading(false);
       setProgress(0);

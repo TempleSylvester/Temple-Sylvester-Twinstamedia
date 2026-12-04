@@ -1,3 +1,5 @@
+import { ADMIN_EMAIL, auth } from '../firebase';
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -10,7 +12,8 @@ export enum OperationType {
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
-  _path: string | null
+  _path: string | null,
+  isVerifiedAdmin = false
 ): never {
   const code =
     typeof error === 'object' &&
@@ -24,7 +27,19 @@ export function handleFirestoreError(
     console.error(`Firestore ${operationType} failed:`, code || 'unknown-error');
   }
 
-  if (code === 'permission-denied' || code === 'unauthenticated') {
+  if (code === 'permission-denied') {
+    const currentEmail = auth?.currentUser?.email?.trim().toLowerCase() ?? '';
+    const isOwnerSession =
+      Boolean(auth?.currentUser?.emailVerified) && currentEmail === ADMIN_EMAIL.toLowerCase();
+    if (isOwnerSession || (Boolean(auth?.currentUser?.emailVerified) && isVerifiedAdmin)) {
+      throw new Error(
+        'Database write was blocked by Firestore Security Rules. Verify that your latest firestore.rules (including the projects and media rules) are published in Firebase Console → Firestore Database → Rules.'
+      );
+    }
+    throw new Error('Unauthorized: Please sign in with an authorized studio account.');
+  }
+
+  if (code === 'unauthenticated') {
     throw new Error('Unauthorized: Please sign in with an authorized studio account.');
   }
 

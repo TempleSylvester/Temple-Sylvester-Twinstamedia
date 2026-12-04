@@ -71,7 +71,7 @@ export const AdminPage: React.FC = () => {
     testimonials,
     enquiries,
     backupAdmins,
-    hasFirestoreContent,
+    needsInitialSeed,
     seedInitialContent,
   } = usePortfolio();
 
@@ -372,7 +372,7 @@ export const AdminPage: React.FC = () => {
           </div>
         )}
 
-        {!hasFirestoreContent && (
+        {needsInitialSeed && (
           <div className="mb-8 p-5 rounded-2xl bg-white dark:bg-[#170000] border border-[#AA0000]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
             <div className="flex items-start gap-3">
               <Database className="w-5 h-5 text-[#AA0000] dark:text-[#E84848] shrink-0 mt-0.5" />

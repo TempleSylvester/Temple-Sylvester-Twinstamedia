@@ -258,7 +258,10 @@ export const AdminTestimonials: React.FC = () => {
                 <input
                   type="number"
                   value={sortOrder}
-                  onChange={(e) => setSortOrder(Number(e.target.value))}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setSortOrder(Number.isFinite(n) ? n : 0);
+                  }}
                   className="w-24 px-3 py-1.5 bg-[#FAF6F6] dark:bg-[#100000] border border-[#690000]/20 dark:border-white/15 rounded-lg text-sm text-[#170000] dark:text-[#F7F2F2] font-mono-tabular"
                 />
               </div>

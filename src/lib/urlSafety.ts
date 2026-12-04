@@ -4,6 +4,7 @@
  */
 
 const SAFE_RELATIVE_PATH_RE = /^\/(?!\/)/;
+const HAS_EXPLICIT_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
 export function sanitizeHref(
   rawUrl?: string | null,
@@ -18,21 +19,25 @@ export function sanitizeHref(
   if (!cleaned) return '';
 
   if (SAFE_RELATIVE_PATH_RE.test(cleaned)) {
-    return cleaned;
+    return cleaned.replace(/\s+/g, '%20');
+  }
+
+  if (!HAS_EXPLICIT_SCHEME_RE.test(cleaned)) {
+    return '';
   }
 
   try {
-    const parsed = new URL(cleaned, 'https://placeholder.invalid');
+    const parsed = new URL(cleaned);
     const protocol = parsed.protocol.toLowerCase();
 
     if (protocol === 'https:' || protocol === 'http:') {
-      return cleaned;
+      return parsed.hostname ? parsed.href : '';
     }
     if (options.allowMailto && protocol === 'mailto:') {
-      return cleaned;
+      return parsed.pathname ? cleaned.replace(/\s+/g, '') : '';
     }
     if (options.allowTel && protocol === 'tel:') {
-      return cleaned;
+      return parsed.pathname ? cleaned.replace(/\s+/g, '') : '';
     }
     return '';
   } catch {
@@ -49,14 +54,18 @@ export function sanitizeImageUrl(rawUrl?: string | null): string {
   if (!cleaned) return '';
 
   if (SAFE_RELATIVE_PATH_RE.test(cleaned)) {
-    return cleaned;
+    return cleaned.replace(/\s+/g, '%20');
+  }
+
+  if (!/^https?:\/\//i.test(cleaned)) {
+    return '';
   }
 
   try {
-    const parsed = new URL(cleaned, 'https://placeholder.invalid');
+    const parsed = new URL(cleaned);
     const protocol = parsed.protocol.toLowerCase();
-    if (protocol === 'https:' || protocol === 'http:') {
-      return cleaned;
+    if ((protocol === 'https:' || protocol === 'http:') && parsed.hostname) {
+      return parsed.href;
     }
     return '';
   } catch {
