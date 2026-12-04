@@ -1,9 +1,9 @@
 import { auth } from '../firebase';
 import { sanitizeImageUrl } from './urlSafety';
 
-const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
-const UPLOAD_TIMEOUT_MS = 30000;
+const INACTIVITY_STALL_TIMEOUT_MS = 600000; // 10 minutes with zero transfer progress
+const CLOUDINARY_FALLBACK_TARGET_BYTES = 9.5 * 1024 * 1024;
 
 function cleanEnvValue(value: unknown): string {
   return typeof value === 'string' ? value.trim().replace(/^["']|["']$/g, '') : '';
@@ -65,9 +65,6 @@ export function validateImageFile(file: File): string | null {
   }
   if (file.size <= 0) {
     return 'Selected image file is empty.';
-  }
-  if (file.size > MAX_FILE_BYTES) {
-    return 'Image exceeds the 10 MB upload limit. Please compress or resize before uploading.';
   }
   return null;
 }
@@ -183,6 +180,115 @@ async function requestServerSignature(
   };
 }
 
+class CloudinarySizeLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CloudinarySizeLimitError';
+  }
+}
+
+function isSizeLimitMessage(rawMessage?: string): boolean {
+  const lower = (rawMessage || '').toLowerCase();
+  return (
+    lower.includes('file size') ||
+    lower.includes('too large') ||
+    lower.includes('maximum is') ||
+    lower.includes('maximum file size') ||
+    lower.includes('exceeds maximum') ||
+    lower.includes('entity too large')
+  );
+}
+
+async function decodeImageForOptimization(
+  file: File
+): Promise<{ width: number; height: number; draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void; release: () => void }> {
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(file);
+    return {
+      width: bitmap.width,
+      height: bitmap.height,
+      draw: (ctx, w, h) => ctx.drawImage(bitmap, 0, 0, w, h),
+      release: () => bitmap.close(),
+    };
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Unable to decode image for optimization.'));
+    el.src = objectUrl;
+  });
+
+  return {
+    width: img.naturalWidth || img.width,
+    height: img.naturalHeight || img.height,
+    draw: (ctx, w, h) => ctx.drawImage(img, 0, 0, w, h),
+    release: () => URL.revokeObjectURL(objectUrl),
+  };
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), type, quality);
+  });
+}
+
+async function optimizeImageToTargetBytes(
+  file: File,
+  targetBytes: number,
+  signal?: AbortSignal
+): Promise<{ file: File; mimeType: string } | null> {
+  if (typeof document === 'undefined' || signal?.aborted) return null;
+
+  const decoded = await decodeImageForOptimization(file);
+  try {
+    if (!decoded.width || !decoded.height) return null;
+    if (signal?.aborted) throw new UploadCancelledError();
+
+    const prefersWebP = resolveImageMimeType(file) !== 'image/jpeg';
+    const outputMime = prefersWebP ? 'image/webp' : 'image/jpeg';
+    const outputExt = prefersWebP ? 'webp' : 'jpg';
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+
+    const scaleSteps = [1, 0.85, 0.7, 0.55, 0.4, 0.25, 0.15];
+    const qualitySteps = [0.92, 0.84, 0.75, 0.65, 0.5];
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    for (const scale of scaleSteps) {
+      if (signal?.aborted) throw new UploadCancelledError();
+      const targetW = Math.max(1, Math.round(decoded.width * scale));
+      const targetH = Math.max(1, Math.round(decoded.height * scale));
+      canvas.width = targetW;
+      canvas.height = targetH;
+      ctx.clearRect(0, 0, targetW, targetH);
+      decoded.draw(ctx, targetW, targetH);
+
+      for (const quality of qualitySteps) {
+        if (signal?.aborted) throw new UploadCancelledError();
+        let blob = await canvasToBlob(canvas, outputMime, quality);
+        if (!blob && outputMime === 'image/webp') {
+          blob = await canvasToBlob(canvas, 'image/jpeg', quality);
+        }
+        if (blob && blob.size > 0 && blob.size <= targetBytes) {
+          const finalMime = blob.type || outputMime;
+          const finalExt = finalMime === 'image/jpeg' ? 'jpg' : outputExt;
+          return {
+            file: new File([blob], `${baseName}.${finalExt}`, { type: finalMime }),
+            mimeType: finalMime,
+          };
+        }
+      }
+    }
+    return null;
+  } finally {
+    decoded.release();
+  }
+}
+
 function postCloudinaryFormData(
   cloudName: string,
   formData: FormData,
@@ -203,13 +309,43 @@ function postCloudinaryFormData(
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', endpoint, true);
-    xhr.timeout = UPLOAD_TIMEOUT_MS;
+    // Disable hard total-duration cutoff so large files or slower connections never fail mid-transfer.
+    xhr.timeout = 0;
 
     let settled = false;
+    let stallTimer: number | null = null;
+
+    const clearStallTimer = () => {
+      if (stallTimer !== null) {
+        window.clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+
     const cleanup = () => {
+      clearStallTimer();
       if (signal) {
         signal.removeEventListener('abort', handleAbort);
       }
+    };
+
+    const armStallTimer = () => {
+      clearStallTimer();
+      stallTimer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          xhr.abort();
+        } catch {
+          // Ignore abort cleanup errors
+        }
+        reject(
+          new Error(
+            'Upload stalled with no network activity for 10 minutes. Please check your connection and try again.'
+          )
+        );
+      }, INACTIVITY_STALL_TIMEOUT_MS);
     };
 
     const handleAbort = () => {
@@ -228,13 +364,29 @@ function postCloudinaryFormData(
       signal.addEventListener('abort', handleAbort, { once: true });
     }
 
+    armStallTimer();
     onProgress?.(5);
+
+    xhr.upload.onloadstart = () => {
+      if (!settled && !signal?.aborted) armStallTimer();
+    };
 
     xhr.upload.onprogress = (event) => {
       if (settled || signal?.aborted) return;
+      armStallTimer();
       if (event.lengthComputable && event.total > 0 && onProgress) {
         const pct = Math.max(5, Math.round((event.loaded / event.total) * 95));
         onProgress(Math.min(pct, 95));
+      }
+    };
+
+    xhr.upload.onload = () => {
+      if (!settled && !signal?.aborted) armStallTimer();
+    };
+
+    xhr.onreadystatechange = () => {
+      if (!settled && !signal?.aborted && xhr.readyState >= 2) {
+        armStallTimer();
       }
     };
 
@@ -262,7 +414,7 @@ function postCloudinaryFormData(
       cleanup();
       reject(
         new Error(
-          'Image upload timed out. Please try a smaller file or paste an image URL below.'
+          'Upload stalled before finishing. Please check your internet connection and try again.'
         )
       );
     };
@@ -302,16 +454,23 @@ function postCloudinaryFormData(
         return;
       }
 
-      reject(new Error(formatCloudinaryError(parsed?.error?.message)));
+      const rawErrorMsg = parsed?.error?.message;
+      if (xhr.status === 413 || isSizeLimitMessage(rawErrorMsg)) {
+        reject(new CloudinarySizeLimitError(formatCloudinaryError(rawErrorMsg)));
+        return;
+      }
+
+      reject(new Error(formatCloudinaryError(rawErrorMsg)));
     };
 
     xhr.send(formData);
   });
 }
 
-export async function uploadImageToStorage(
+async function performSingleUpload(
   file: File,
-  folder: string,
+  mimeType: string,
+  folderSlug: string,
   onProgress?: (percent: number) => void,
   signal?: AbortSignal
 ): Promise<UploadResult> {
@@ -324,13 +483,6 @@ export async function uploadImageToStorage(
     throw new Error('Please sign in with an authorized studio account to upload images.');
   }
 
-  const validationError = validateImageFile(file);
-  if (validationError) {
-    throw new Error(validationError);
-  }
-
-  const mimeType = resolveImageMimeType(file);
-  const folderSlug = folder.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'general';
   const idToken = await currentUser.getIdToken();
   if (signal?.aborted) {
     throw new UploadCancelledError();
@@ -373,6 +525,57 @@ export async function uploadImageToStorage(
   formData.append('folder', `twinstamedia/${folderSlug}`);
 
   return postCloudinaryFormData(CLOUDINARY_CLOUD_NAME, formData, file, mimeType, onProgress, signal);
+}
+
+export async function uploadImageToStorage(
+  file: File,
+  folder: string,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<UploadResult> {
+  if (signal?.aborted) {
+    throw new UploadCancelledError();
+  }
+
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error('Please sign in with an authorized studio account to upload images.');
+  }
+
+  const validationError = validateImageFile(file);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
+  const mimeType = resolveImageMimeType(file);
+  const folderSlug = folder.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'general';
+
+  try {
+    return await performSingleUpload(file, mimeType, folderSlug, onProgress, signal);
+  } catch (err) {
+    if (
+      err instanceof CloudinarySizeLimitError &&
+      mimeType !== 'image/gif' &&
+      !signal?.aborted
+    ) {
+      const optimized = await optimizeImageToTargetBytes(
+        file,
+        CLOUDINARY_FALLBACK_TARGET_BYTES,
+        signal
+      );
+      if (optimized) {
+        onProgress?.(5);
+        return performSingleUpload(
+          optimized.file,
+          optimized.mimeType,
+          folderSlug,
+          onProgress,
+          signal
+        );
+      }
+    }
+    throw err;
+  }
 }
 
 export async function deleteImageFromStorage(_storagePath?: string): Promise<void> {

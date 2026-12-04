@@ -1129,8 +1129,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             url: sanitizeImageUrl(item.url).slice(0, 2000),
             caption: (item.caption ?? '').trim().slice(0, 300),
           }))
-          .filter((item) => Boolean(item.url))
-          .slice(0, 16),
+          .filter((item) => Boolean(item.url)),
         performanceMetrics: (fields.performanceMetrics ?? [])
           .filter((m) => m.label.trim().length > 0)
           .slice(0, 8)

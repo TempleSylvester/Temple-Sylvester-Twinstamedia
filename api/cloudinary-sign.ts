@@ -11,7 +11,6 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/avif',
 ]);
 const ALLOWED_FORMATS_PARAM = 'avif,gif,jpeg,jpg,png,webp';
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
 function cleanEnv(value: string | undefined): string {
   return typeof value === 'string' ? value.trim().replace(/^["']|["']$/g, '') : '';
@@ -311,15 +310,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   const sizeBytes = typeof body.sizeBytes === 'number' ? body.sizeBytes : NaN;
   if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
     sendJson(res, 400, { error: 'Invalid image file size.' }, originCheck.origin);
-    return;
-  }
-  if (sizeBytes > MAX_UPLOAD_BYTES) {
-    sendJson(
-      res,
-      413,
-      { error: 'Image exceeds the 10 MB upload limit.' },
-      originCheck.origin
-    );
     return;
   }
 

@@ -304,7 +304,7 @@ export const AdminMediaLibrary: React.FC = () => {
             No media items found
           </p>
           <p className="text-xs text-[#5E4A4A] dark:text-[#B8A6A6]">
-            Upload JPG, PNG, WebP, AVIF, or GIF images up to 10 MB each.
+            Upload any number of JPG, PNG, WebP, AVIF, or GIF images of any size.
           </p>
         </div>
       ) : (

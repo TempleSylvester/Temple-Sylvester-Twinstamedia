@@ -140,7 +140,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
     }
 
     if (multiple && typeof maxSelect === 'number' && maxSelect <= 0) {
-      setErrorMsg('Gallery limit reached (16 images maximum). Remove an image before adding more.');
+      setErrorMsg('Selection limit reached. Remove an image before adding more.');
       e.target.value = '';
       return;
     }
@@ -150,7 +150,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
     if (multiple && typeof maxSelect === 'number' && rawFiles.length > maxSelect) {
       filesToUpload = rawFiles.slice(0, maxSelect);
       setNoticeMsg(
-        `Only the first ${maxSelect} image${maxSelect === 1 ? '' : 's'} were queued to stay within the 16-image gallery limit.`
+        `Only the first ${maxSelect} image${maxSelect === 1 ? '' : 's'} were queued to stay within the selection limit.`
       );
     }
 
@@ -378,7 +378,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
             </h2>
             {multiple && (
               <p className="text-xs text-[#5E4A4A] dark:text-[#B8A6A6] mt-0.5">
-                Upload multiple images at once or select multiple items from your Media Library
+                Upload any number of images of any size at once, or select multiple items from your Media Library
                 {typeof maxSelect === 'number' ? ` (${maxSelect} slot${maxSelect === 1 ? '' : 's'} remaining)` : ''}.
               </p>
             )}

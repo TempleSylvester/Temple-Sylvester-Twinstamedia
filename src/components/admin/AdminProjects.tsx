@@ -475,7 +475,7 @@ export const AdminProjects: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium text-[#170000] dark:text-[#F7F2F2]">
-                    Gallery Images ({galleryItems.length}/16)
+                    Gallery Images ({galleryItems.length})
                   </p>
                   <p className="text-xs text-[#5E4A4A] dark:text-[#B8A6A6]">
                     Upload or select multiple mockups at once and arrange their exact display order.
@@ -516,12 +516,11 @@ export const AdminProjects: React.FC = () => {
                   )}
                   <button
                     type="button"
-                    disabled={galleryItems.length >= 16}
                     onClick={() => {
                       setConfirmClearGallery(false);
                       setPickerTarget('gallery');
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#690000] hover:bg-[#AA0000] disabled:opacity-40 text-white text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#690000] hover:bg-[#AA0000] text-white text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Add Gallery Images</span>
@@ -843,22 +842,19 @@ export const AdminProjects: React.FC = () => {
           isOpen={pickerTarget !== null}
           defaultFolder="Projects"
           multiple={pickerTarget === 'gallery'}
-          maxSelect={pickerTarget === 'gallery' ? Math.max(0, 16 - galleryItems.length) : 1}
+          maxSelect={pickerTarget === 'gallery' ? undefined : 1}
           onSelect={(url) => {
             if (pickerTarget === 'cover') setCoverImageUrl(url);
             if (pickerTarget === 'gallery') {
-              setGalleryItems((prev) =>
-                prev.length >= 16 ? prev : [...prev, { url, caption: '' }]
-              );
+              setGalleryItems((prev) => [...prev, { url, caption: '' }]);
             }
           }}
           onSelectMultiple={(urls) => {
             if (pickerTarget === 'gallery') {
-              setGalleryItems((prev) => {
-                const remaining = Math.max(0, 16 - prev.length);
-                const additions = urls.slice(0, remaining).map((url) => ({ url, caption: '' }));
-                return [...prev, ...additions];
-              });
+              setGalleryItems((prev) => [
+                ...prev,
+                ...urls.map((url) => ({ url, caption: '' })),
+              ]);
             } else if (pickerTarget === 'cover' && urls[0]) {
               setCoverImageUrl(urls[0]);
             }

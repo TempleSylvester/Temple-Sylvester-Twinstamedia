@@ -102,7 +102,6 @@ service cloud.firestore {
       ))
       && (!('galleryItems' in data) || (
         data.galleryItems is list
-        && data.galleryItems.size() <= 16
         && (data.galleryItems.size() == 0 || (
           data.galleryItems[0] is map
           && data.galleryItems[0].keys().hasAll(['url'])
@@ -255,7 +254,7 @@ service cloud.firestore {
       && data.url is string && data.url.size() >= 1 && data.url.size() <= 2000 && isSafeUrl(data.url)
       && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500 && hasNoScript(data.storagePath)))
       && data.mimeType is string && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']
-      && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 10485760
+      && data.sizeBytes is number && data.sizeBytes > 0
       && (!('alt' in data) || (data.alt is string && data.alt.size() <= 300 && hasNoScript(data.alt)))
       && (!('folder' in data) || (data.folder is string && data.folder.size() <= 80 && hasNoScript(data.folder)))
       && data.uploadedBy is string && data.uploadedBy == request.auth.uid
